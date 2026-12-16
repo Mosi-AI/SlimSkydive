@@ -262,3 +262,49 @@ struct OpenSkydiveCoreTests {
         #expect(LocalReflexRouter.match(goal: "帮我总结一下当前页面") == nil)
     }
 }
+
+@Suite("Interaction latency and routing")
+struct InteractionTests {
+    @Test @MainActor
+    func shortVoiceCommands() {
+        for command in ["返回。", "刷新", "上滑", "向左", "向右。"] {
+            #expect(GeminiLiveSession.isMeaningfulVoiceCommand(command))
+            #expect(!GeminiLiveSession.looksLikeIncompletePrefix(command))
+        }
+        #expect(!GeminiLiveSession.isMeaningfulVoiceCommand("嗯"))
+        #expect(GeminiLiveSession.looksLikeIncompletePrefix("在浏览器搜索"))
+        #expect(!GeminiLiveSession.looksLikeIncompletePrefix("点击搜索。"))
+        #expect(GeminiLiveSession.commitDelayMs("停。") < 200)
+        #expect(GeminiLiveSession.commitDelayMs("刷新。") < 500)
+        #expect(GeminiLiveSession.commitDelayMs("帮我打开") > 1000)
+    }
+
+    @Test func voiceAliasesPreserveCompoundGoals() {
+        #expect(LocalReflexRouter.match(goal: "Google 浏览器。")?.actions == [.openApp("Google Chrome")])
+        #expect(LocalReflexRouter.match(goal: "新建一个页面。")?.actions == [.hotkey(["cmd", "t"])])
+        #expect(LocalReflexRouter.match(goal: "新建网页搜索 bilibili") == nil)
+        #expect(LocalReflexRouter.match(goal: "打开 Google 浏览器然后点击第一个视频") == nil)
+    }
+
+    @Test func strictBrowserVerification() throws {
+        let lines = ["hotkey cmd+l", "wait 150", "text open ai", "press return"]
+        let search = try #require(BrowserSearch(goal: "在当前页面搜索 Open AI 。", lines: lines))
+        #expect(search.matches(title: "open ai - Google 搜索"))
+        #expect(!search.matches(title: "open ai news - Google 搜索"))
+        #expect(!search.matches(title: "open ai"))
+        #expect(BrowserSearch(goal: "搜索 open ai，然后点第一个", lines: lines) == nil)
+        #expect(BrowserSearch(goal: "新建网页搜索 open ai", lines: lines) == nil)
+        #expect(BrowserSearch(goal: "搜索 open ai", lines: lines + ["click 1,2"]) == nil)
+        #expect(BrowserSearch(goal: "搜索 open ai", lines: Array(lines.dropLast())) == nil)
+    }
+
+    @Test func latestFramePreservesActionHistory() {
+        var context = RollingContext(userGoal: "test", maxRetainedFrames: GeminiConfiguration().maxRetainedFrames)
+        context.beginTurn(stepNumber: 1, frameMetaText: "first", jpegData: Data([1]))
+        context.completeLatestTurn(modelDSL: "press return")
+        context.beginTurn(stepNumber: 2, frameMetaText: "second", jpegData: Data([2]))
+        #expect(context.turns[0].jpegBase64 == nil)
+        #expect(context.turns[0].modelResponseDSL == "press return")
+        #expect(context.turns[1].jpegBase64 != nil)
+    }
+}

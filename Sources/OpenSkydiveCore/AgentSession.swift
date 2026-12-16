@@ -50,6 +50,9 @@ public final class AgentSession: ObservableObject {
         ls.onVoiceStopRequested = { [weak self] in
             self?.stop()
         }
+        ls.onSpeechStarted = { [weak self] in
+            self?.transceiver.prewarmConnection()
+        }
         ls.onVoiceCommandCommitted = { [weak self] command in
             guard let self else { return }
             let targetDisplay = self.screenStream.effectiveTargetDisplayID()
@@ -158,7 +161,9 @@ public final class AgentSession: ObservableObject {
 
         activeTask = Task { [weak self] in
             guard let self else { return }
-            try? await Task.sleep(nanoseconds: 70_000_000)
+            if LocalReflexRouter.match(goal: trimmed) == nil {
+                try? await Task.sleep(for: .milliseconds(70))
+            }
             guard !Task.isCancelled, self.activeRunID == myRunID else { return }
             await self.runLoop(goal: trimmed, runID: myRunID)
         }
@@ -200,7 +205,10 @@ public final class AgentSession: ObservableObject {
             let dispBounds = CGDisplayBounds(targetDisp)
             let mapper = CoordinateMapper(cgDisplayBounds: dispBounds)
             let expectedGen = executor.advanceGenerationAndRelease()
-            executor.beginActionBatch(targetDisplayBounds: dispBounds)
+            let launchOnly: Bool
+            if case .openApp = reflex.actions.first { launchOnly = true } else { launchOnly = false }
+            if !launchOnly { executor.beginActionBatch(targetDisplayBounds: dispBounds) }
+            defer { if !launchOnly { executor.endActionBatch() } }
             do {
                 for action in reflex.actions {
                     DiagnosticLog.info("⚡ Instant Local Reflex executing: \(action)")
@@ -210,11 +218,11 @@ public final class AgentSession: ObservableObject {
                     }
                 }
             } catch {
-                executor.endActionBatch()
+                guard !Task.isCancelled, activeRunID == runID else { return }
                 status = .failed(message: error.localizedDescription)
                 return
             }
-            executor.endActionBatch()
+            guard !Task.isCancelled, activeRunID == runID else { return }
             let elapsedMs = Self.ms(from: reflexStart, to: .now)
             latestTelemetry = TurnTelemetry(
                 step: 1,
@@ -225,7 +233,7 @@ public final class AgentSession: ObservableObject {
                 turnTotalMs: elapsedMs,
                 actionsSummary: "⚡本地直执: \(reflex.summary)"
             )
-            appendLog(String(format: "⚡ 零延迟直执 [%.1fms]: %@", elapsedMs, reflex.summary))
+            appendLog(String(format: "⚡ 本地执行 [%.1fms]: %@", elapsedMs, reflex.summary))
             let completed = AgentRunStatus.completed(summary: reflex.summary)
             activeGoalText = ""
             recordConversationTurn(goal: goal, terminalStatus: completed)
@@ -265,7 +273,8 @@ public final class AgentSession: ObservableObject {
                 return
             }
 
-            let frontApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Unknown"
+            let front = NSWorkspace.shared.frontmostApplication
+            let frontApp = front?.localizedName ?? "Unknown"
             var metaParts = ["Step \(step)", "FrontApp: \(frontApp)"]
             if let winSummary = AccessibilityInspector.activeWindowNormalizedBoundsSummary(mapper: frame.mapper) {
                 metaParts.append(winSummary)
@@ -297,6 +306,17 @@ public final class AgentSession: ObservableObject {
 
             let streamStart = ContinuousClock.now
             let parserBox = StreamingStateBox()
+            let progress = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let self, self.activeRunID == runID,
+                          case .running(let activeStep, let detail) = self.status,
+                          activeStep == step, detail.hasPrefix("等待模型响应") else { return }
+                    let seconds = streamStart.duration(to: .now).components.seconds
+                    self.status = .running(step: step, detail: "等待模型响应 · \(seconds) 秒 · ⌘. 停止")
+                }
+            }
+            defer { progress.cancel() }
             defer {
                 if parserBox.didArmMonitor {
                     executor.endActionBatch()
@@ -347,7 +367,11 @@ public final class AgentSession: ObservableObject {
                                 interruptionMonitor.arm()
                             }
                             parserBox.recordExecutedAction(action, fallbackCursor: frame.cursorNormalized)
-                            DiagnosticLog.info("Executing action: \(action)")
+                            // Avoid a file open and a UI log entry for every typed character.
+                            switch action {
+                            case .typeDelta: break
+                            default: DiagnosticLog.info("Executing action: \(action)")
+                            }
                             try await executor.execute(
                                 action,
                                 mapper: frame.mapper,
@@ -363,11 +387,6 @@ public final class AgentSession: ObservableObject {
                         }
                     }
                 }
-            }
-
-            executor.beginActionBatch(targetDisplayBounds: frame.mapper.cgDisplayBounds)
-            defer {
-                executor.endActionBatch()
             }
 
             do {
@@ -503,15 +522,32 @@ public final class AgentSession: ObservableObject {
             if completedLines.isEmpty {
                 executor.hideVirtualCursorOverlay()
                 activeGoalText = ""
-                let ended = AgentRunStatus.completed(summary: "模型未返回更多操作，已结束。")
-                recordConversationTurn(goal: goal, terminalStatus: ended)
-                status = ended
+                status = .failed(message: "未收到可执行的模型指令，请检查模型配置或重新描述任务。")
                 return
             }
 
-            // Brief UI settle before reading the next resident frame
             status = .running(step: step, detail: "已执行: \(completedLines.last ?? "")")
-            try? await Task.sleep(nanoseconds: postBatchSettleMs * 1_000_000)
+            if let search = BrowserSearch(goal: goal, lines: completedLines), let pid = front?.processIdentifier {
+                let start = ContinuousClock.now
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard !Task.isCancelled, activeRunID == runID else { return }
+                    guard let title = AccessibilityInspector.focusedBrowserTitle(pid: pid) else { break }
+                    if search.matches(title: title) {
+                        let result = AgentRunStatus.completed(summary: "已确认搜索结果页：\(search.query)")
+                        appendLog("浏览器标题验证通过，耗时 \(Int(Self.ms(from: start, to: .now)))ms")
+                        executor.hideVirtualCursorOverlay()
+                        activeGoalText = ""
+                        recordConversationTurn(goal: goal, terminalStatus: result)
+                        status = result
+                        return
+                    }
+                } while start.duration(to: .now) < .milliseconds(800)
+                let remaining = Double(postBatchSettleMs) - Self.ms(from: start, to: .now)
+                if remaining > 0 { try? await Task.sleep(for: .milliseconds(remaining)) }
+            } else {
+                try? await Task.sleep(nanoseconds: postBatchSettleMs * 1_000_000)
+            }
         }
 
         executor.hideVirtualCursorOverlay()

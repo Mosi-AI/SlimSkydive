@@ -20,6 +20,11 @@ public enum LocalReflexRouter {
 
         guard !normalized.isEmpty else { return nil }
 
+        // Standalone browser names are common in short spoken launch commands.
+        if ["google浏览器", "谷歌浏览器", "googlechrome"].contains(normalized.replacingOccurrences(of: " ", with: "")) {
+            return ReflexPlan(actions: [.openApp("Google Chrome")], summary: "已打开 Google Chrome")
+        }
+
         // Never intercept questions, reading/summarizing tasks, or multi-clause instructions
         let complexIndicators = [
             "看看", "哪些", "什么", "怎么", "为什么", "总结", "摘要", "引用", "找", "搜", "玩",
@@ -68,7 +73,7 @@ public enum LocalReflexRouter {
         if ["返回", "后退", "返回上一页", "回退"].contains(normalized) {
             return ReflexPlan(actions: [.hotkey(["cmd", "["])], summary: "已返回上一页")
         }
-        if ["新建标签页", "开个新标签页", "新标签页"].contains(normalized) {
+        if ["新建标签页", "开个新标签页", "新标签页", "新建一个页面", "新建网页", "新建一个网页", "新建一个标签页"].contains(normalized) {
             return ReflexPlan(actions: [.hotkey(["cmd", "t"])], summary: "已新建标签页")
         }
         if ["关闭标签页", "关掉标签页", "关掉这个标签页", "关闭当前页面", "关闭当前标签页"].contains(normalized) {
@@ -92,6 +97,8 @@ public enum LocalReflexRouter {
                     "googlechrome": "Google Chrome",
                     "google chrome": "Google Chrome",
                     "谷歌浏览器": "Google Chrome",
+                    "google 浏览器": "Google Chrome",
+                    "google浏览器": "Google Chrome",
                     "safari": "Safari",
                     "safari浏览器": "Safari",
                     "qq音乐": "QQ音乐",

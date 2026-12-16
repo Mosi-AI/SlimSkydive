@@ -424,6 +424,17 @@ public enum AccessibilityInspector {
         return CGRect(origin: pt, size: sz)
     }
 
+    static func focusedBrowserTitle(pid: pid_t) -> String? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier == pid,
+              ["com.google.Chrome", "com.apple.Safari", "com.microsoft.edgemac"].contains(app.bundleIdentifier ?? "") else { return nil }
+        let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, 0.06)
+        guard let window = elementAttr(element, kAXFocusedWindowAttribute as CFString) else { return nil }
+        AXUIElementSetMessagingTimeout(window, 0.06)
+        return stringAttr(window, kAXTitleAttribute as CFString)
+    }
+
     private static func stringAttr(_ node: AXUIElement, _ attr: CFString) -> String? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(node, attr, &ref) == .success,

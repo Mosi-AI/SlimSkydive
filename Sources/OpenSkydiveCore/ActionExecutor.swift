@@ -13,6 +13,7 @@ public enum ActionExecutorError: LocalizedError {
     case staleGeneration
     case unknownKey(String)
     case eventCreationFailed
+    case activationFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -22,6 +23,8 @@ public enum ActionExecutorError: LocalizedError {
             return "指令所属帧代际已过期（已被用户打断或取消）。"
         case .unknownKey(let k):
             return "未识别的按键名称: \(k)"
+        case .activationFailed(let name):
+            return "未能将 \(name) 切换到前台，已暂停后续操作。"
         case .eventCreationFailed:
             return "无法创建底层 CGEvent 输入事件。"
         }
@@ -566,6 +569,17 @@ public final class ActionExecutor: @unchecked Sendable {
         }
 
         if let app = matchedRunning, let bundlePath = app.bundleURL?.path {
+            // Reuse a visible window without spawning open or reopening the app.
+            if Self.hasVisibleWindow(app) {
+                if !app.isActive { app.activate() }
+                for _ in 0..<8 {
+                    try Task.checkCancellation()
+                    if app.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+            }
             // Calling `open -a <bundlePath>` also un-hides / un-minimizes closed main windows (e.g. QQ音乐 in menu bar)!
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -597,6 +611,7 @@ public final class ActionExecutor: @unchecked Sendable {
         }
 
         for _ in 0..<30 {
+            try Task.checkCancellation()
             if let matching = NSWorkspace.shared.runningApplications.first(where: { app in
                 guard app.activationPolicy == .regular else { return false }
                 let loc = Self.normalizeAppKey(app.localizedName ?? "")
@@ -606,14 +621,20 @@ public final class ActionExecutor: @unchecked Sendable {
                     return !needle.isEmpty && (loc == needle || bundleName == needle || loc.contains(needle) || bundleName.contains(needle))
                 }
             }) {
-                matching.activate()
-                if matching.isActive {
-                    try? await Task.sleep(nanoseconds: 180_000_000)
-                    return
-                }
+                if !matching.isActive { matching.activate() }
+                if matching.isActive && Self.hasVisibleWindow(matching) { return }
             }
-            try? await Task.sleep(nanoseconds: 60_000_000)
+            try await Task.sleep(for: .milliseconds(60))
         }
+        throw ActionExecutorError.activationFailed(appName)
+    }
+
+    private static func hasVisibleWindow(_ app: NSRunningApplication) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        return windows?.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier &&
+            $0[kCGWindowLayer as String] as? Int == 0
+        } == true
     }
 
     private static func normalizeAppKey(_ s: String) -> String {

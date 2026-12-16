@@ -35,6 +35,7 @@ public final class GeminiLiveSession: ObservableObject {
     private var commitDebounceTask: Task<Void, Never>?
     private var pendingUtteranceBuffer: String = ""
 
+    var onSpeechStarted: (() -> Void)?
     /// Fired when a complete spoken user command is recognized and ready for silent multi-step execution.
     public var onVoiceCommandCommitted: ((String) -> Void)?
     /// Fired when the user speaks an immediate stop phrase (e.g., "停", "停止", "停下", "别点了").
@@ -289,17 +290,13 @@ public final class GeminiLiveSession: ObservableObject {
                 DiagnosticLog.info("Dropping foreign-script ASR hallucination chunk: '\(userPiece)'")
                 return
             }
+            if pendingUtteranceBuffer.isEmpty { onSpeechStarted?() }
             pendingUtteranceBuffer += userPiece
             let preview = Self.normalizeChineseSpacing(pendingUtteranceBuffer)
             liveUserTranscript = preview
             DiagnosticLog.info("VoiceCommand heard chunk: '\(userPiece)' -> buffer='\(preview)'")
 
-            // If user uttered a quick stop command, trigger immediately with minimal 350ms wait;
-            // if buffer looks like an incomplete opening prefix ("来帮我", "打开", "去"), wait 1650ms for the rest of the sentence!
-            let waitMs: UInt64 = Self.isStopCommand(preview)
-                ? 350
-                : (Self.looksLikeIncompletePrefix(preview) ? 1650 : 1150)
-            scheduleUtteranceCommit(afterMs: waitMs)
+            scheduleUtteranceCommit(afterMs: Self.commitDelayMs(preview))
         }
 
         // Only force-commit on `turnComplete` if the buffer doesn't look like a dangling half-sentence prefix!
@@ -309,6 +306,14 @@ public final class GeminiLiveSession: ObservableObject {
                 commitPendingUtteranceNow()
             }
         }
+    }
+
+    static func commitDelayMs(_ preview: String) -> UInt64 {
+        if isStopCommand(preview) { return 120 }
+        if looksLikeIncompletePrefix(preview) { return 1650 }
+        if let last = preview.last, "。！？!?".contains(last) { return 320 }
+        if LocalReflexRouter.match(goal: preview) != nil { return 550 }
+        return 900
     }
 
     private func scheduleUtteranceCommit(afterMs: UInt64) {
@@ -338,7 +343,7 @@ public final class GeminiLiveSession: ObservableObject {
         }
 
         // Filter out 1-char ambient noise / filler syllables ("嗯", "啊", "哦", single punctuation)
-        guard Self.isMeaningfulVoiceCommand(cleaned) else {
+        guard !Self.looksLikeIncompletePrefix(cleaned), Self.isMeaningfulVoiceCommand(cleaned) else {
             DiagnosticLog.info("Ignoring short/noise utterance: '\(cleaned)'")
             return
         }
@@ -394,6 +399,10 @@ public final class GeminiLiveSession: ObservableObject {
         return false
     }
 
+    private static func isShortCommand(_ text: String) -> Bool {
+        ["向上", "向下", "向左", "向右"].contains(text) || LocalReflexRouter.match(goal: text) != nil
+    }
+
     static func looksLikeIncompletePrefix(_ text: String) -> Bool {
         let stripped = text
             .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines))
@@ -404,6 +413,8 @@ public final class GeminiLiveSession: ObservableObject {
             "帮我", "来帮我", "请帮我", "你帮我", "打开", "帮我打开", "去", "帮我去", "搜索", "帮我搜", "最新的", "找一篇"
         ]
         if danglingPrefixes.contains(stripped) { return true }
+        if ["帮我搜索", "请搜索", "在浏览器搜索", "在当前页面搜索", "新建网页搜索", "在当前谷歌浏览器搜索"].contains(stripped) { return true }
+        if isShortCommand(stripped) { return false }
         return stripped.count <= 2 && !isStopCommand(stripped)
     }
 
@@ -442,7 +453,7 @@ public final class GeminiLiveSession: ObservableObject {
             let allowedEnglishPrefixes = ["open ", "click ", "scroll ", "search ", "play ", "go to "]
             return allowedEnglishPrefixes.contains(where: { lower.hasPrefix($0) })
         }
-        return stripped.count >= 3
+        return stripped.count >= 3 || isShortCommand(stripped)
     }
 
     private static func isCJKScalar(_ s: UnicodeScalar) -> Bool {

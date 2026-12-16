@@ -58,7 +58,7 @@ public struct GeminiConfiguration: Sendable {
         apiKey: String = "",
         model: String = Self.defaultModel,
         thinkingLevel: String = Self.defaultThinkingLevel,
-        maxRetainedFrames: Int = 2,
+        maxRetainedFrames: Int = 1,
         geminiLiveApiKey: String = "",
         geminiLiveModel: String = Self.defaultLiveModel
     ) {
@@ -444,6 +444,7 @@ public final class GeminiTransceiver: @unchecked Sendable {
 
     COORDINATE & BROWSER PRECISION RULES (CRITICAL — READ CAREFULLY):
     1. BROWSER GOLDEN RULE: In Chrome or Safari, NEVER click top coordinates (`y < 140`) with the mouse to focus the URL/address bar or open a tab! ALWAYS use `hotkey cmd+l` (to focus/type a URL or Google search in the current tab) or `hotkey cmd+t` (new tab), immediately followed by `text <URL or query>` and `press return`!
+    After submitting a search with Return, check the current page. If it is loading, wait briefly. Never open another tab or repeat the same search just because results are still loading. Preserve the user's search terms exactly.
     2. Small cyan `100..900` ruler ticks are marked along the bottom margin (X-axis `100..900`) and right margin (Y-axis `100..900`) of the screenshot. Read these margin ticks to align coordinates accurately.
     3. Check `ActiveWindow(...): x=X1..X2, y=Y1..Y2` in step metadata: click ONLY inside `X1..X2, Y1..Y2` for that window's controls.
     4. `[AX Interactive Elements]` lists exact OS-level `@ X,Y` centers for accessible links, tabs, buttons, and inputs — ALWAYS prefer clicking an exact `@ X,Y` from `[AX Interactive Elements]` when your target matches!
@@ -481,6 +482,7 @@ public final class GeminiTransceiver: @unchecked Sendable {
     private let session: URLSession
     private var config: GeminiConfiguration
     private var supportsThinkingConfig: Bool = true
+    private var lastWarmup: (host: String, time: ContinuousClock.Instant)?
 
     public init(configuration: GeminiConfiguration = .loadFromEnvironment()) {
         self.config = configuration
@@ -529,7 +531,14 @@ public final class GeminiTransceiver: @unchecked Sendable {
             }
         }()
 
-        guard let url = targetURL else { return }
+        guard let url = targetURL, let host = url.host else { return }
+        let shouldWarm = lock.withLock {
+            if let prior = lastWarmup, prior.host == host,
+               prior.time.duration(to: .now) < .seconds(25) { return false }
+            lastWarmup = (host, .now)
+            return true
+        }
+        guard shouldWarm else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "HEAD"
         req.timeoutInterval = 5
