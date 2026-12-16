@@ -1,0 +1,26 @@
+# SwiftPM & Xcode build outputs
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj
+xcuserdata/
+
+# Packaged macOS application bundles
+dist/
+
+# Environment secrets (NEVER commit real API keys)
+.env
+.env.*
+!.env.example
+
+# Local code-signing certificates & private keys
+*.cer
+*.crt
+*.key
+*.p12
+*.pem
+*.csr
+
+# macOS & runtime logs
+.DS_Store
+*.log

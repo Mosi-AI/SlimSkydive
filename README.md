@@ -1,0 +1,187 @@
+# 🪂 OpenSkydive
+
+**OpenSkydive** 是一个受 OpenAI `Skydive.app` 启发的**纯原生 macOS 极速桌面操控智能体（Low-Latency Native Computer Use Agent）**，基于 **Swift 6 + ScreenCaptureKit + CoreGraphics + Accessibility + CoreAudio** 单进程构建，**零第三方依赖**。
+
+它致力于解决传统桌面 Agent “截屏慢、JSON Tool Call 冗长、抢夺用户真实鼠标、弹窗抢焦点、语音对话打断音乐”的痛点，在公开多模态 API 之上探索逼近原生级的**流式桌面交互与全双工「只听不说」语音操控体验**。
+
+---
+
+## ✨ 核心特性
+
+- **⚡ 常驻 GPU 帧缓冲 + 边缘刻度瘦身（`~25ms` 快照）**：后台常驻 10fps `SCStream` 内存帧，利用 `SCContentFilter` 让自身悬浮窗与虚拟光标对截图隐身；单帧压缩至 `~100KB` 并附带 `0..1000` 归一化边缘刻度。
+- **🎯 视觉 + 无障碍树（AX）混合精准定位**：在每轮 `48ms` 预算内提取前台目标窗口的交互控件精确中心坐标，自动过滤全屏浏览器伴生窄条工具栏（`NSToolbarFullScreenWindow`），支持三屏异构负坐标映射。
+- **⌨️ 流式微 DSL + Instant Typing（边生成边执行）**：摒弃 JSON Function Calling，模型每吐出一行 `\n` 立即执行点击/快捷键；遇到 `text ` 前缀按字符流实时敲入目标窗口（`0.4ms` Unicode 直输）。
+- **🏎️ `<5ms` 本地零大模型反射路由**：对“往下滑”、“刷新一下”、“新建标签页”、“打开某 App”等高频单意图原子指令直接本地短路执行，跳过网络往返。
+- **🖱️ 非抢占式青色虚拟光标 + 批级焦点借还**：全屏透明点击穿透层渲染独立 AI 虚拟光标与点击波纹；解除 macOS 默认 `250ms` 鼠标硬件冻结，在点击+输入批次内稳住跨屏焦点并在结束瞬间毫秒级归还真人鼠标位置。
+- **🎙️ 全双工「只听不说」静默语音操控**：按 `⌥V` 开启纯麦克风流式监听（绝不占用扬声器、不打断后台音乐），支持实时上屏、外语歌词幻觉过滤、**任务执行中途插话改向（Live Steering）** 与语音急停（说“停一下”立断）。
+- **🪟 `.nonactivatingPanel` 零焦点干扰悬浮窗**：按 `⌥Space` 随时呼出毛玻璃输入框，不打断当前全屏 Chrome / Safari / 编辑器焦点；内置一键模型切换（`⚡极速` / `🚀直连` / `🧠深度`）与可点击链接的多行结果卡片。
+
+---
+
+## 📂 仓库目录结构
+
+```text
+.
+├── Package.swift                      # Swift 6.0 Package 清单（零外部依赖）
+├── .env.example                       # 环境变量配置模板（Google 官方直连 / OpenAI 兼容接口）
+├── Sources/
+│   ├── OpenSkydiveCore/               # 核心引擎库（可独立单元测试）
+│   │   ├── AgentSession.swift         # 多步感知-推理-执行主循环、多轮记忆与防死循环
+│   │   ├── ScreenStream.swift         # 常驻 SCStream 屏幕流与轻量刻度 JPEG 编码
+│   │   ├── CoordinateMapper.swift     # 0..1000 归一化坐标 <-> 多显示器 Quartz 坐标映射
+│   │   ├── AccessibilityInspector.swift # AXUIElement 控件提取、全屏主窗识别与跨屏聚焦
+│   │   ├── LocalReflexRouter.swift    # <5ms 本地原子动作反射路由
+│   │   ├── MicroDSL.swift             # 行级/字符级流式动作协议解析器 (StreamingDSLParser)
+│   │   ├── GeminiTransceiver.swift    # Google /v1beta & OpenAI 兼容双通道 SSE 收发与滑窗压缩
+│   │   ├── ActionExecutor.swift       # 虚拟指针、0x534B5944 合成魔数注入与批级微借还
+│   │   ├── InputInterruptionMonitor.swift # 独立高优线程 CGEventTap 真人输入追踪与 Esc/⌘. 急停
+│   │   ├── LiveAudioEngine.swift      # 纯麦克风采集、自适应底噪门限与 48k->16k 抗混叠重采样
+│   │   ├── GeminiLiveSession.swift    # Gemini Live Bidi WebSocket 静默语音转写与幻觉过滤
+│   │   ├── PermissionHelper.swift     # macOS 辅助功能 / 屏幕录制权限检测与引导
+│   │   ├── VirtualCursorEvents.swift  # 虚拟光标视觉反馈事件模型
+│   │   └── DiagnosticLog.swift        # 运行时毫秒级遥测日志 (/tmp/openskydive.log)
+│   └── OpenSkydive/                   # 原生 macOS 桌面宿主应用
+│       ├── OpenSkydiveMain.swift      # 应用生命周期、菜单栏常驻与 CLI 入口
+│       ├── FloatingComposerWindow.swift # .nonactivatingPanel 毛玻璃悬浮面板与配置抽屉
+│       ├── OverlayCanvasPanel.swift   # 全屏透明点击穿透虚拟光标与动效画布
+│       └── GlobalHotKey.swift         # Carbon 全局热键 (⌥Space / ⌥V)
+├── Tests/
+│   └── OpenSkydiveTests/              # Swift Testing 核心单元测试套件
+├── scripts/
+│   ├── setup-cert.sh                  # 一键生成本机固定代码签名证书（永久保留 macOS 权限）
+│   └── build-app.sh                   # Release 编译并打包签名 dist/OpenSkydive.app
+└── docs/
+    ├── architecture.md                # OpenSkydive 系统架构、模块与 Micro-DSL 详细设计文档
+    ├── skydive-architecture-analysis.md # OpenAI Skydive 客户端架构与 WebRTC 机制逆向分析
+    ├── skydive-inference-speed-analysis.md # 云端推理极低延迟原理深度拆解
+    └── open-skydive-blueprint.md      # 从零复刻的第一性原理设计蓝图
+```
+
+---
+
+## 🚀 在 macOS 上编译与运行
+
+### 1. 环境要求
+- **操作系统**：macOS 14.0+（Sonoma / Sequoia / Tahoe，推荐 Apple Silicon Mac）
+- **编译工具链**：Xcode 16+ 或 Xcode Command Line Tools（需包含 **Swift 6.0+**）
+  ```bash
+  swift --version
+  ```
+
+### 2. （推荐首次执行一次）生成本机固定代码签名证书
+macOS 的「辅助功能」与「屏幕录制」权限与应用的签名绑定。运行一次以下脚本可在你的本机登录钥匙串生成名为 `"OpenSkydive Local Dev"` 的本地自签代码签名证书——**此后无论你修改多少次代码、重新编译多少次，macOS 系统授权都永久有效，无需重复开关权限**：
+
+```bash
+./scripts/setup-cert.sh
+```
+> 注：脚本会在钥匙串导入证书时请求一次 macOS 系统密码 / Touch ID 信任确认。如果跳过此步，`build-app.sh` 也能使用临时 ad-hoc 签名正常打包运行。
+
+### 3. 编译并打包为独立 macOS `.app` 运行（主力方式）
+
+```bash
+# 1. Release 编译并打包签名到 ./dist/OpenSkydive.app
+./scripts/build-app.sh
+
+# 2. 启动桌面常驻应用
+open ./dist/OpenSkydive.app
+```
+
+首次启动时，悬浮窗会自动检测权限状态并提供一键跳转按钮，请在 **系统设置 → 隐私与安全性** 中为 `OpenSkydive.app` 勾选：
+1. **辅助功能（Accessibility）**：用于注入键鼠操作与监听 `Esc` 急停；
+2. **屏幕与系统音频录制（Screen Recording）**：用于常驻 `ScreenCaptureKit` 观察桌面；
+3. **麦克风（Microphone，可选）**：首次点击 `🎙️ 语音(⌥V)` 时按需授权即可。
+
+### 4. 配置模型与 API Key（两种方式任选）
+
+- **方式 A：悬浮窗可视化配置（最简单）**
+  启动应用后点击悬浮窗右上角 **`⚙️`**，选择协议通道（`Google Gemini 原生` 或 `OpenAI 兼容 / 中转站`），填入 API Key 后点击 **保存配置** 即可（自动持久化至本机 `UserDefaults`）。
+- **方式 B：项目根目录 `.env` 文件配置**
+  ```bash
+  cp .env.example .env
+  ```
+  按需编辑 `.env`（已被 `.gitignore` 严格忽略，不会提交到 Git）：
+  - 若配置了 Google 官方 `GEMINI_API_KEY`，即可直接启用 **`🚀直连` (`gemini-3.5-flash-lite`)** 低延迟通道与 **`🎙️ 语音(⌥V)` (`gemini-3.1-flash-live-preview`)** 全双工静默语音发令；
+  - 若同时配置了 OpenAI 兼容接口（`OPENSKYDIVE_BASE_URL` + `OPENSKYDIVE_API_KEY`），可在悬浮窗上一键无缝切换 **`⚡极速` (`qwen3-vl-plus`) / `🚀直连` / `🧠深度` (`gpt-6.1-sol`)**。
+
+### 5. 命令行开发构建、单次执行与单元测试
+
+```bash
+# Debug 编译
+swift build
+
+# 运行全套单元测试（若仅安装 CommandLineTools 而未装完整 Xcode，可附带 testing plugin 路径）
+swift test
+# 或（纯 CommandLineTools 环境）：
+swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
+
+# 命令行直接执行单次任务并在终端输出逐帧毫秒级遥测
+swift run OpenSkydive "帮我打开浏览器搜索 OpenAI Skydive"
+
+# 查看实时诊断与延迟日志
+tail -f /tmp/openskydive.log
+```
+
+---
+
+## ⌨️ 快捷键与交互速查
+
+| 快捷键 / 口令 | 功能说明 |
+| --- | --- |
+| **`Option + Space` (`⌥Space`)** | 随时呼出 / 隐藏不抢焦点的悬浮输入面板（自动定位到鼠标所在屏幕） |
+| **`Option + V` (`⌥V`)** | 全局一键开启 / 关闭「只听不说」全双工实时语音发令 |
+| **`Return` (`↵`)** | 提交当前指令（执行期间自动清空输入框，完成后可连续多轮追问） |
+| **`Cmd + K` (`⌘K`)** | 清空多轮上下文并开启新对话 |
+| **`Esc` / `Cmd + .` (`⌘.`)** | `<1ms` 硬件级紧急停止当前动作批次、释放所有修饰键并隐藏虚拟光标 |
+| **语音说：“停” / “停一下”** | 全双工语音模式下随时语音急停当前执行任务 |
+| **执行中途直接说新指令** | **Live Steering（飞行中改向）**：自动安全取消旧任务并无缝切入新目标 |
+
+---
+
+## 🗺️ Roadmap（已完成里程碑 vs 待办规划）
+
+### ✅ 已完成（Milestone 1 ~ `v0.5.0`）
+
+- [x] **零依赖 Swift 6 原生宿主与权限工程**
+  - [x] 单进程菜单栏常驻 App + `.nonactivatingPanel` 零抢焦点毛玻璃悬浮窗
+  - [x] Carbon 全局快捷键（`⌥Space` 面板唤起、`⌥V` 语音开关）
+  - [x] 本地固定签名证书脚本 (`setup-cert.sh`) 解决重编译 TCC 权限失效问题
+  - [x] 可展开、一键复制、URL 自动高亮可点击的多行回答卡片与多轮对话记忆
+- [x] **极速感知与混合定位管线**
+  - [x] `ScreenCaptureKit` 10fps 常驻帧缓冲 + 自身窗口/虚拟光标物理隐身
+  - [x] `1280px` 边缘轻量刻度 JPEG（`~100KB`）+ 多屏负坐标 `0..1000` 双向精确映射
+  - [x] `AXUIElement` 48ms 实时交互控件坐标提取 + 按需 `inspect X,Y` 深挖
+  - [x] 全屏应用伴生窄条窗口（`NSToolbarFullScreenWindow`）过滤与 `kAXRaiseAction` 跨屏聚焦
+- [x] **流式动作协议与双通道推理**
+  - [x] `StreamingDSLParser` 行级即时执行 + `text ` 字符级 `Instant Typing` 流式键入
+  - [x] Google Gemini `/v1beta` 官方直连 SSE 与 OpenAI `/v1/chat/completions` 兼容 SSE 双通道 + 连接预热
+  - [x] `RollingContext` 滑动窗口图像裁剪（仅保留最近 2 帧图像，历史降级为文本轨迹）
+  - [x] `<5ms` `LocalReflexRouter` 本地高频原子动作反射短路 + 连续无效动作破环自愈
+- [x] **非抢占式虚拟鼠标与全双工静默语音**
+  - [x] 全屏透明穿透 `OverlayCanvasPanel` 青色 AI 虚拟光标、飞行动效与点击涟漪
+  - [x] `0.0ms` 事件抑制消除、`0x534B5944` 合成魔数识别、批级焦点保持与真人鼠标毫秒级归还
+  - [x] 纯麦克风采集 `LiveAudioEngine`（自适应底噪门限 + 抗混叠 16kHz 降采样 + 外设热插拔）
+  - [x] `GeminiLiveSession` 全双工「只听不说」实时转写、外语歌词幻觉过滤、飞行中插话改向与语音急停
+
+### 🚧 待办规划（Next Milestones — 持续逼近原版 Skydive 极限）
+
+- [ ] **P0 · 云端有状态持久长连接（突破每步 HTTP 截图重传瓶颈）**
+  - [ ] 接入有状态 WebSocket 推理协议（如 OpenAI Responses WebSocket `previous_response_id` 服务端 KV Cache 驻留 / Gemini Live 多模态持久会话），消除每轮循环重复上传上一帧 Base64 图像的带宽与 Prefill 开销。
+- [ ] **P0 · 专用 GUI 动作小模型推理后端（100~200ms 级 TTFT）**
+  - [ ] 对接自托管 **SGLang / vLLM / Apple MLX** 部署专门针对 `0..1000` Micro-DSL 微调的视觉动作小模型（如 `UI-TARS-1.5-7B` / `Qwen2.5-VL-7B`），开启 Prefix Caching 与针对低熵动作指令的 Speculative Decoding（推测解码）。
+- [ ] **P1 · 像素帧差分与画面静止自适应节奏（Visual Settle & Diff Detector）**
+  - [ ] 利用常驻 `SCStream` 连续帧计算局部像素变化率：网页加载/滚轮惯性尚未静止时自动顺延抓帧，画面瞬间就绪时提前结束 `postBatchSettleMs` 立即进入下一步。
+- [ ] **P1 · 多显示器缩略图拼接与无缝跨屏视野（Multi-Display Composition）**
+  - [ ] 对标原版 `MultiDisplayComposition`，支持在同一推理帧侧边栏附带副屏缩略图，使单次复合任务（如“把左屏论文里的公式抄到主屏备忘录”）无需手动切换锁定屏幕即可自动跨屏流转。
+- [ ] **P2 · 屏幕实时圈画批注与高风险操作护栏（Overlay Ink & Safety Guardian）**
+  - [ ] 在 `OverlayCanvasPanel` 上扩展 `box X1,Y1,X2,Y2 "说明"` 视觉高亮框与轨迹标注；对涉及发送消息、删除文件、付款提交的敏感点击在目标按钮旁弹出原地确认浮层。
+- [ ] **P2 · 端侧离线低延迟流式语音识别（On-Device Streaming ASR）**
+  - [ ] 增加基于 macOS 原生 `SFSpeechRecognizer` / Apple Silicon 本地 `WhisperKit` / `SenseVoice` 的端侧流式语音通道选项，在无外网 WebSocket 或弱网环境下依然实现 `<200ms` 零抖动离线语音发令。
+
+---
+
+## 📚 设计与逆向文档索引
+
+- **[系统架构与工程设计文档 (docs/architecture.md)](./docs/architecture.md)**：OpenSkydive 模块分层、全链路数据流图、Micro-DSL 语法规范与非抢占式虚拟光标原理。
+- **[OpenAI Skydive 架构逆向分析 (docs/skydive-architecture-analysis.md)](./docs/skydive-architecture-analysis.md)**：单进程 WebRTC 0-RTT 预留票据、H.264 SEI 帧同步与进程内控制闭环拆解。
+- **[云端极低延迟推理原理拆解 (docs/skydive-inference-speed-analysis.md)](./docs/skydive-inference-speed-analysis.md)**：热 KV Cache 增量视频流注入与推测解码加速分析。
+- **[从零复刻实战蓝图 (docs/open-skydive-blueprint.md)](./docs/open-skydive-blueprint.md)**：OpenSkydive 立项之初的第一性原理架构裁剪路线。
