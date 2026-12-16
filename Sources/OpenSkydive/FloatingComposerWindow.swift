@@ -84,6 +84,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     private let muteMicButton = NSButton()
     private let newChatButton = NSButton()
     private let actionButton = NSButton()
+    private let guideButton = NSButton()
     private let gearButton = NSButton()
     private let closeButton = NSButton()
 
@@ -242,6 +243,15 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         actionButton.action = #selector(onPrimaryActionClicked)
         actionButton.setContentHuggingPriority(.required, for: .horizontal)
 
+        guideButton.setButtonType(.pushOnPushOff)
+        guideButton.title = "引导"
+        guideButton.bezelStyle = .rounded
+        guideButton.controlSize = .small
+        guideButton.toolTip = "开启后只在屏幕上标注，点击和输入由你完成"
+        guideButton.target = self
+        guideButton.action = #selector(onGuideModeChanged)
+        guideButton.setContentHuggingPriority(.required, for: .horizontal)
+
         gearButton.title = "⚙️"
         gearButton.isBordered = false
         gearButton.target = self
@@ -262,6 +272,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             liveVoiceButton,
             muteMicButton,
             newChatButton,
+            guideButton,
             actionButton,
             gearButton,
             closeButton
@@ -629,6 +640,9 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     }
 
     private func defaultPromptPlaceholder() -> String {
+        if session.taskMode == .guide {
+            return "输入想学的操作，例如「圈出导出按钮」"
+        }
         if session.liveSession.isActive {
             return "🎙️ 静默语音监听中：直接说出指令自动执行（说“停止”可急停），也可直接打字"
         }
@@ -845,18 +859,21 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         let cfg = session.transceiver.currentConfiguration()
         syncQuickModelSegment(with: cfg)
         workspaceButton.title = session.workspaceDisplayIDs.isEmpty ? "工作区 · 单屏 ▾" : "工作区 · 双屏 ▾"
+        guideButton.state = session.taskMode == .guide ? .on : .off
 
         switch st {
         case .idle:
             isRunningTask = false
             statusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
-            if session.liveSession.isActive {
+            if session.taskMode == .guide {
+                statusLabel.stringValue = "引导模式 · 屏幕批注"
+            } else if session.liveSession.isActive {
                 statusLabel.stringValue = "🎙️ 全双工语音待命（只听不说·虚拟鼠标不抢手）· 直接说指令 → \(cfg.model)"
             } else {
                 let turnTag = session.conversationHistory.isEmpty ? "" : " · 对话已记 \(session.conversationHistory.count) 轮"
                 statusLabel.stringValue = "就绪 · \(cfg.model)\(turnTag) · 虚拟鼠标已启用 · 按 Esc 急停"
             }
-            actionButton.title = "执行 ↵"
+            actionButton.title = session.taskMode == .guide ? "开始 ↵" : "执行 ↵"
 
         case .running(let step, let detail):
             isRunningTask = true
@@ -871,24 +888,31 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             actionButton.title = "执行 ↵"
             presentAnswerCard(title: "⏸️ 等待确认", accentColor: .systemYellow, body: q)
 
+        case .waitingForGuidanceStep(let instruction):
+            isRunningTask = false
+            statusDot.layer?.backgroundColor = NSColor.systemTeal.cgColor
+            statusLabel.stringValue = "操作完成后点击「下一步」"
+            actionButton.title = "下一步 ↵"
+            presentAnswerCard(title: "屏幕引导", accentColor: .systemTeal, body: instruction)
+
         case .interrupted(let reason):
             isRunningTask = false
             statusDot.layer?.backgroundColor = NSColor.systemPurple.cgColor
             statusLabel.stringValue = "已退让暂停: \(reason)"
-            actionButton.title = "执行 ↵"
+            actionButton.title = session.taskMode == .guide ? "开始 ↵" : "执行 ↵"
 
         case .completed(let summary):
             isRunningTask = false
             statusDot.layer?.backgroundColor = NSColor.systemBlue.cgColor
-            statusLabel.stringValue = "执行完毕 · \(cfg.model) · 可直接输入下一句继续追问"
-            actionButton.title = "执行 ↵"
+            statusLabel.stringValue = session.taskMode == .guide ? "引导完成" : "执行完毕 · \(cfg.model) · 可直接输入下一句继续追问"
+            actionButton.title = session.taskMode == .guide ? "开始 ↵" : "执行 ↵"
             presentAnswerCard(title: "💬 回答与执行结果", accentColor: .systemTeal, body: summary)
 
         case .failed(let msg):
             isRunningTask = false
             statusDot.layer?.backgroundColor = NSColor.systemRed.cgColor
             statusLabel.stringValue = "执行出错 · 请查看下方详情"
-            actionButton.title = "执行 ↵"
+            actionButton.title = session.taskMode == .guide ? "开始 ↵" : "执行 ↵"
             presentAnswerCard(title: "⚠️ 错误详情", accentColor: .systemRed, body: msg)
         }
 
@@ -1071,6 +1095,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     }
 
     @objc private func onDismissAnswerClicked() {
+        session.clearAnnotations()
         answerCardContainer.isHidden = true
         updateNewChatVisibility()
         resizePanelToFit()
@@ -1104,14 +1129,32 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         }
     }
 
+    @objc private func onGuideModeChanged() {
+        session.setTaskMode(guideButton.state == .on ? .guide : .control)
+        answerCardContainer.isHidden = true
+        currentAnswerPlainText = ""
+        updateStatusUI(session.status)
+        focusPrompt()
+    }
+
     @objc private func onToggleSettings() {
         settingsContainer.isHidden.toggle()
         resizePanelToFit()
     }
 
     @objc private func onHideClicked() {
-        panel.orderOut(nil)
+        hidePanel()
         restoreTargetAppFocus()
+    }
+
+    func hidePanel() {
+        if session.taskMode == .guide {
+            session.stop()
+        } else {
+            session.clearAnnotations()
+        }
+        panel.resignKey()
+        panel.orderOut(nil)
     }
 
     @objc private func onSaveSettings() {
@@ -1130,11 +1173,10 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            if isRunningTask {
+            if isRunningTask || session.taskMode == .guide {
                 session.stop()
             } else {
-                panel.orderOut(nil)
-                restoreTargetAppFocus()
+                onHideClicked()
             }
             return true
         }
@@ -1154,23 +1196,24 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     /// - Otherwise locks to `previousTargetApp`'s display if visible, falling back to `pinnedScreen`.
     private func lockAndActivateTargetDisplay(preserveExistingLock: Bool) {
         if !session.workspaceDisplayIDs.isEmpty { return }
+        let shouldActivate = session.taskMode == .control
         if preserveExistingLock, let locked = session.screenStream.currentLockedDisplayID() {
-            ScreenStream.activateTopWindowOnDisplay(locked)
+            if shouldActivate { ScreenStream.activateTopWindowOnDisplay(locked) }
             return
         }
         if let target = previousTargetApp,
            !target.isTerminated,
            let appDisp = ScreenStream.displayID(forPID: target.processIdentifier) {
             session.screenStream.setLockedDisplayID(appDisp)
-            target.activate()
+            if shouldActivate { target.activate() }
             return
         }
         if let screen = pinnedScreen,
            let screenNum = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
             let dispID = CGDirectDisplayID(screenNum.uint32Value)
             session.screenStream.setLockedDisplayID(dispID)
-            ScreenStream.activateTopWindowOnDisplay(dispID)
-        } else if let target = previousTargetApp, !target.isTerminated {
+            if shouldActivate { ScreenStream.activateTopWindowOnDisplay(dispID) }
+        } else if shouldActivate, let target = previousTargetApp, !target.isTerminated {
             target.activate()
         }
     }
@@ -1178,7 +1221,13 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     private func submitPrompt() {
         let text = promptField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         DiagnosticLog.info("UI submitPrompt triggered with text='\(text)'")
-        guard !text.isEmpty else { return }
+        let continuing: Bool
+        if case .waitingForGuidanceStep = session.status {
+            continuing = text.isEmpty
+        } else {
+            continuing = false
+        }
+        guard !text.isEmpty || continuing else { return }
         if !settingsContainer.isHidden {
             persistSettings()
         }
@@ -1202,7 +1251,11 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         // Re-assert exact saved screen coordinates so macOS display-focus switch never moves the panel!
         panel.setFrame(savedFrame, display: false)
         panel.orderFront(nil)
-        session.startTask(goal: text)
+        if continuing {
+            session.continueGuidance()
+        } else {
+            session.startTask(goal: text)
+        }
     }
 
     private func persistSettings() {

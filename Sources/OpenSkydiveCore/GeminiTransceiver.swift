@@ -281,16 +281,19 @@ public struct RollingContext: Sendable {
     public let userGoal: String
     public let priorExchanges: [ConversationExchange]
     public let maxRetainedFrames: Int
+    public let taskMode: AgentTaskMode
     public private(set) var turns: [TurnRecord] = []
 
     public init(
         userGoal: String,
         priorExchanges: [ConversationExchange] = [],
-        maxRetainedFrames: Int = 2
+        maxRetainedFrames: Int = 2,
+        taskMode: AgentTaskMode = .control
     ) {
         self.userGoal = userGoal
         self.priorExchanges = priorExchanges
         self.maxRetainedFrames = max(1, maxRetainedFrames)
+        self.taskMode = taskMode
     }
 
     /// Formats the task header including compact text-only multi-turn conversation history when present.
@@ -298,7 +301,9 @@ public struct RollingContext: Sendable {
         guard !priorExchanges.isEmpty else {
             return "Current Task: \(userGoal)"
         }
-        var lines: [String] = ["Background history (ALREADY COMPLETED — do NOT re-execute old goals!):"]
+        var lines = [taskMode == .guide
+            ? "Previous conversation and guidance. Use the latest screenshot to check what the user has done."
+            : "Background history (ALREADY COMPLETED — do NOT re-execute old goals!):"]
         for (idx, item) in priorExchanges.suffix(3).enumerated() {
             lines.append("  \(idx + 1). Past request: \(item.userPrompt) -> Outcome: \(item.assistantOutcome)")
         }
@@ -446,6 +451,20 @@ public enum GeminiTransceiverError: LocalizedError {
 /// Persistent HTTP/2 SSE streaming client supporting both OpenAI-compatible relay stations (`/v1/chat/completions`)
 /// and Gemini native / reverse-proxy endpoints (`/v1beta/models/...:streamGenerateContent`).
 public final class GeminiTransceiver: @unchecked Sendable {
+    private static let annotationCommands = """
+    box X1,Y1,X2,Y2 "short label"
+    box X1,Y1,X2,Y2 inside "short text"
+    circle X1,Y1,X2,Y2 "short label"
+    circle X1,Y1,X2,Y2 inside "short text"
+    arrow X1,Y1,X2,Y2 "short label"
+    clear_annotations
+    Each shape uses the current detail image coordinates (0..1000). For a circle give the corners of its bounding rectangle.
+    An arrow points from X1,Y1 to X2,Y2. Labels are optional; use the user's language.
+    Use 'inside' when the user wants text inside a rectangle or circle. Use their requested wording and leave enough space for it.
+    Label text wraps automatically. Use the literal escape `\\n` inside a quoted label for a line break and `\\"` for a quotation mark. Keep each command on a single line.
+    Use 'display <1|2>' on its own when workspace metadata offers a second display. Draw only after its detail image arrives.
+    """
+
     public static let systemInstruction = """
     You are OpenSkydive, an ultra-fast, high-precision native macOS GUI control & visual research agent.
     You see the user's live macOS screen (with a bright yellow/black pointer arrow and red tip dot at the current cursor position).
@@ -484,7 +503,25 @@ public final class GeminiTransceiver: @unchecked Sendable {
     wait <milliseconds 50..1500>
     done <summary or detailed multi-line answer>
     ask <question>
+    \(annotationCommands)
+    For requests to point out or mark something, use only the annotation commands and 'done <summary>'.
     """
+
+    static func systemInstruction(for mode: AgentTaskMode) -> String {
+        if mode == .control { return systemInstruction }
+        return """
+        You are SlimSkydive in read-only guidance mode. The user performs all clicks, typing, scrolling and navigation.
+        Output only raw Micro-DSL lines. Allowed commands:
+        \(annotationCommands)
+        inspect [X,Y]
+        ask <one short instruction for the user to perform>
+        done <short result in the user's language>
+
+        Show only the next useful step. Mark a visible target, then end with 'ask' to wait for the user.
+        If the target is hidden, use 'ask' to guide the user to reveal it. Do not guess coordinates.
+        Check the latest screenshot before giving the next step. Use 'done' when the task is complete.
+        """
+    }
 
     private let lock = NSLock()
     private let session: URLSession
@@ -643,7 +680,7 @@ public final class GeminiTransceiver: @unchecked Sendable {
 
         var payload: [String: Any] = [
             "model": cfg.model,
-            "messages": context.buildOpenAIMessages(systemPrompt: Self.systemInstruction),
+            "messages": context.buildOpenAIMessages(systemPrompt: Self.systemInstruction(for: context.taskMode)),
             "stream": true
         ]
         if includeLegacySamplingParams {
@@ -683,7 +720,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("data:") else { continue }
             let jsonSlice = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            if jsonSlice.isEmpty || jsonSlice == "[DONE]" { continue }
+            if jsonSlice == "[DONE]" { return }
+            if jsonSlice.isEmpty { continue }
 
             guard let data = jsonSlice.data(using: .utf8),
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -757,7 +795,7 @@ public final class GeminiTransceiver: @unchecked Sendable {
         let payload: [String: Any] = [
             "systemInstruction": [
                 "parts": [
-                    ["text": Self.systemInstruction]
+                    ["text": Self.systemInstruction(for: context.taskMode)]
                 ]
             ],
             "contents": context.buildGeminiContents(),
@@ -798,7 +836,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("data:") else { continue }
             let jsonSlice = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            if jsonSlice.isEmpty || jsonSlice == "[DONE]" { continue }
+            if jsonSlice == "[DONE]" { return }
+            if jsonSlice.isEmpty { continue }
 
             guard let data = jsonSlice.data(using: .utf8),
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

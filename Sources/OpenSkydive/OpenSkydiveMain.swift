@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = AgentSession()
     private var composerController: FloatingComposerController?
     private var overlayController: OverlayCanvasController?
+    private var annotationCanvas: ScreenAnnotationCanvas?
     private var statusItem: NSStatusItem?
     private var hotKey: GlobalHotKey?
     private var lastExternalApp: NSRunningApplication?
@@ -76,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "显示 / 隐藏面板 (⌥Space)", action: #selector(togglePanelAction), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "🎙️ 开启 / 关闭 Gemini Live 语音", action: #selector(toggleLiveAction), keyEquivalent: "l"))
         menu.addItem(NSMenuItem(title: "急停当前任务", action: #selector(stopTaskAction), keyEquivalent: "."))
+        menu.addItem(NSMenuItem(title: "清除屏幕批注", action: #selector(clearAnnotationsAction), keyEquivalent: ""))
         let workspace = menu.addItem(withTitle: "选择工作区", action: nil, keyEquivalent: "")
         workspace.submenu = composerController?.makeWorkspaceMenu()
         menu.addItem(.separator())
@@ -88,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func layoutChanged() {
+        session.clearAnnotations()
         session.validateWorkspace()
         guard let controller = composerController else { return }
         let displayKey = NSDeviceDescriptionKey("NSScreenNumber")
@@ -104,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 overlay?.handle(event)
             }
         }
+        let canvas = ScreenAnnotationCanvas()
+        annotationCanvas = canvas
+        session.onAnnotationEvent = { [weak canvas] event in canvas?.handle(event) }
     }
 
     private func setupFloatingPanel() {
@@ -120,10 +126,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func togglePanel() {
-        guard let panel = composerController?.panel else { return }
+        guard let controller = composerController else { return }
+        let panel = controller.panel
         if panel.isVisible && panel.isKeyWindow {
-            panel.resignKey()
-            panel.orderOut(nil)
+            controller.hidePanel()
         } else {
             showPanel(focusInput: true)
         }
@@ -165,6 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             session.liveSession.stop()
         }
         session.stop()
+    }
+
+    @objc private func clearAnnotationsAction() {
+        session.clearAnnotations()
     }
 
     @objc private func quitAction() {
@@ -228,7 +238,7 @@ struct OpenSkydiveEntry {
                 case .completed(let summary):
                     print("\n✅ 完成: \(summary)")
                     exit(0)
-                case .waitingConfirmation(let question):
+                case .waitingConfirmation(let question), .waitingForGuidanceStep(let question):
                     print("\n⏸️ 等待人工确认: \(question)")
                     exit(0)
                 case .interrupted(let reason):

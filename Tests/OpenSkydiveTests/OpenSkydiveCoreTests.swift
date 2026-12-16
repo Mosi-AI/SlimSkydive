@@ -147,6 +147,15 @@ struct OpenSkydiveCoreTests {
         ])
     }
 
+    @Test func rejectsInvalidMousePositionsAndScrollOffsets() {
+        for line in ["click nan,150", "click -5,150", "double_click inf,4", "right_click 10,unknown",
+                     "scroll down \(Int.min)", "scroll \(Int.max),0", "scroll 50,0,inf,20"] {
+            #expect(StreamingDSLParser.parseCompleteLine(line) == nil)
+        }
+        #expect(StreamingDSLParser.parseCompleteLine("click right") == .click(x: nil, y: nil, button: .right, count: 1))
+        #expect(StreamingDSLParser.parseCompleteLine("scroll down 800") == .scroll(dy: -800, dx: 0))
+    }
+
     @Test("RollingContext includes multi-turn prior conversation exchanges without bloating image frames")
     func multiTurnConversationContext() {
         let history = [
