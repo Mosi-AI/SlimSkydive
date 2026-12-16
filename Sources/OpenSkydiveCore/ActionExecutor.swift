@@ -76,7 +76,7 @@ public final class ActionExecutor: @unchecked Sendable {
     /// Scopes physical cursor micro-borrowing across an entire multi-action batch (e.g. `click -> text -> press return`)
     /// so cross-display focus stays 100% locked onto the clicked input field while typing finishes,
     /// and immediately restores the user's physical mouse cursor the instant the batch ends!
-    public func beginActionBatch(targetDisplayBounds: CGRect) {
+    public func beginActionBatch(targetDisplayBounds: CGRect, raiseWindow: Bool = true) {
         lock.withLock {
             if activeBatchDepth == 0 {
                 batchSavedHumanMouse = nil
@@ -84,21 +84,20 @@ public final class ActionExecutor: @unchecked Sendable {
             }
             activeBatchDepth += 1
         }
-        AccessibilityInspector.raiseTopWindowOnDisplay(targetDisplayBounds)
+        if raiseWindow { AccessibilityInspector.raiseTopWindowOnDisplay(targetDisplayBounds) }
     }
 
     public func endActionBatch() {
-        let restorePoint: CGPoint? = lock.withLock {
+        let (didBorrow, restorePoint): (Bool, CGPoint?) = lock.withLock {
             activeBatchDepth = max(0, activeBatchDepth - 1)
-            guard activeBatchDepth == 0 else { return nil }
+            guard activeBatchDepth == 0 else { return (false, nil) }
             defer {
                 batchSavedHumanMouse = nil
                 batchDidBorrowPhysicalMouse = false
             }
-            guard batchDidBorrowPhysicalMouse else { return nil }
-            return batchSavedHumanMouse
+            return (batchDidBorrowPhysicalMouse, batchSavedHumanMouse)
         }
-        if let pt = resolveHumanRestorePoint(fallback: restorePoint) {
+        if didBorrow, let pt = resolveHumanRestorePoint(fallback: restorePoint) {
             CGWarpMouseCursorPosition(pt)
         }
     }
@@ -139,7 +138,8 @@ public final class ActionExecutor: @unchecked Sendable {
     public func execute(
         _ action: DSLAction,
         mapper: CoordinateMapper,
-        expectedGeneration: UInt64
+        expectedGeneration: UInt64,
+        verifyKeyboardFocus: Bool = false
     ) async throws {
         try checkGeneration(expectedGeneration)
 
@@ -170,7 +170,11 @@ public final class ActionExecutor: @unchecked Sendable {
             writeVirtualPointer(pt)
             onVirtualCursorEvent?(.click(cgPoint: pt, button: button, count: count))
             try await waitForHumanMouseReleaseIfNeeded(expectedGeneration: expectedGeneration)
-            try performNonHijackingClick(at: pt, button: button, count: count)
+            try checkGeneration(expectedGeneration)
+            try performNonHijackingClick(
+                at: pt, button: button, count: count,
+                raiseWindow: !verifyKeyboardFocus, expectedGeneration: expectedGeneration
+            )
 
         case .dragTo(let nx, let ny):
             let start = currentVirtualPointer(in: mapper.cgDisplayBounds)
@@ -200,24 +204,26 @@ public final class ActionExecutor: @unchecked Sendable {
             onVirtualCursorEvent?(.badge(text: "AI · 识别控件"))
 
         case .typeDelta(let text):
-            ensureExternalWindowHasKeyFocus(in: mapper.cgDisplayBounds)
+            if !verifyKeyboardFocus { ensureExternalWindowHasKeyFocus(in: mapper.cgDisplayBounds) }
             onVirtualCursorEvent?(.badge(text: "AI · ⌨️ 输入"))
-            try await typeUnicodeText(text, expectedGeneration: expectedGeneration)
+            try await typeUnicodeText(text, expectedGeneration: expectedGeneration, focusBounds: verifyKeyboardFocus ? mapper.cgDisplayBounds : nil)
 
         case .typeLineFinished:
             break
 
         case .pressKey(let keyName):
-            ensureExternalWindowHasKeyFocus(in: mapper.cgDisplayBounds)
+            try prepareKeyboard(in: mapper.cgDisplayBounds, verify: verifyKeyboardFocus)
             onVirtualCursorEvent?(.badge(text: "AI · \(keyName.uppercased())"))
             guard let code = Self.virtualKeyCode(for: keyName) else {
                 throw ActionExecutorError.unknownKey(keyName)
             }
+            try checkGeneration(expectedGeneration)
             try postKeyPress(keyCode: code, flags: [])
 
         case .hotkey(let parts):
-            ensureExternalWindowHasKeyFocus(in: mapper.cgDisplayBounds)
+            try prepareKeyboard(in: mapper.cgDisplayBounds, verify: verifyKeyboardFocus)
             onVirtualCursorEvent?(.badge(text: "AI · \(parts.joined(separator: "+").uppercased())"))
+            try checkGeneration(expectedGeneration)
             try performHotkey(parts)
 
         case .openApp(let appName):
@@ -230,6 +236,7 @@ public final class ActionExecutor: @unchecked Sendable {
             try await Task.sleep(nanoseconds: UInt64(clampedMs) * 1_000_000)
             try checkGeneration(expectedGeneration)
 
+        case .selectDisplay: throw WorkspaceError.selection
         case .done, .ask:
             break
         }
@@ -286,8 +293,14 @@ public final class ActionExecutor: @unchecked Sendable {
         }
     }
 
-    /// Safety guard: if OpenSkydive itself accidentally holds foreground focus right before synthetic typing,
-    /// immediately activate the topmost external app window on `displayBounds` so OpenSkydive NEVER types into its own HUD!
+    private func prepareKeyboard(in bounds: CGRect, verify: Bool) throws {
+        if verify {
+            guard AccessibilityInspector.hasKeyboardFocus(in: bounds) else { throw WorkspaceError.focus }
+        } else {
+            ensureExternalWindowHasKeyFocus(in: bounds)
+        }
+    }
+
     private func ensureExternalWindowHasKeyFocus(in displayBounds: CGRect) {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         if NSWorkspace.shared.frontmostApplication?.processIdentifier == ownPID {
@@ -303,7 +316,9 @@ public final class ActionExecutor: @unchecked Sendable {
 
     /// Delivers a real hit-tested mouse click at `point`, holds focus stably across any batched keystrokes,
     /// and restores the human's physical cursor immediately if not inside a multi-action batch!
-    private func performNonHijackingClick(at point: CGPoint, button: MouseButtonKind, count: Int) throws {
+    private func performNonHijackingClick(
+        at point: CGPoint, button: MouseButtonKind, count: Int, raiseWindow: Bool, expectedGeneration: UInt64
+    ) throws {
         guard let src = makeSource() else {
             throw ActionExecutorError.eventCreationFailed
         }
@@ -335,7 +350,7 @@ public final class ActionExecutor: @unchecked Sendable {
         // Ensure target window on this display is raised & active so the first click isn't swallowed as a window-activation click!
         var dispCount: UInt32 = 0
         var targetDisp = CGMainDisplayID()
-        if CGGetDisplaysWithPoint(point, 1, &targetDisp, &dispCount) == .success, dispCount > 0 {
+        if raiseWindow, CGGetDisplaysWithPoint(point, 1, &targetDisp, &dispCount) == .success, dispCount > 0 {
             AccessibilityInspector.raiseTopWindowOnDisplay(CGDisplayBounds(targetDisp))
         }
 
@@ -347,6 +362,7 @@ public final class ActionExecutor: @unchecked Sendable {
         }
 
         for clickIndex in 1...max(1, count) {
+            try checkGeneration(expectedGeneration)
             guard let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: point, mouseButton: cgBtn),
                   let up = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn) else {
                 throw ActionExecutorError.eventCreationFailed
@@ -369,12 +385,18 @@ public final class ActionExecutor: @unchecked Sendable {
     }
 
     private func performNonHijackingDrag(from start: CGPoint, to end: CGPoint, expectedGeneration: UInt64) async throws {
+        try checkGeneration(expectedGeneration)
         guard let src = makeSource(),
-              let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left) else {
+              let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: start, mouseButton: .left) else {
             throw ActionExecutorError.eventCreationFailed
         }
         let savedHumanPos = currentHumanMousePosition()
+        var lastPoint = start
         defer {
+            up.flags = []
+            up.location = lastPoint
+            stampAndPost(up)
             if let restorePt = resolveHumanRestorePoint(fallback: savedHumanPos) {
                 CGWarpMouseCursorPosition(restorePt)
             }
@@ -401,16 +423,11 @@ public final class ActionExecutor: @unchecked Sendable {
                 drag.flags = []
                 CGWarpMouseCursorPosition(pt)
                 stampAndPost(drag)
+                lastPoint = pt
                 writeVirtualPointer(pt)
             }
             try await Task.sleep(nanoseconds: 6_000_000)
         }
-
-        if let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) {
-            up.flags = []
-            stampAndPost(up)
-        }
-        writeVirtualPointer(end)
     }
 
     private func performNonHijackingScroll(
@@ -432,6 +449,7 @@ public final class ActionExecutor: @unchecked Sendable {
         for i in 0..<steps {
             try checkGeneration(expectedGeneration)
             try await waitForHumanMouseReleaseIfNeeded(expectedGeneration: expectedGeneration)
+            try checkGeneration(expectedGeneration)
 
             let left = steps - i
             let stepY = Int32(remY / left)
@@ -468,7 +486,7 @@ public final class ActionExecutor: @unchecked Sendable {
         }
     }
 
-    private func typeUnicodeText(_ text: String, expectedGeneration: UInt64) async throws {
+    private func typeUnicodeText(_ text: String, expectedGeneration: UInt64, focusBounds: CGRect?) async throws {
         guard !text.isEmpty else { return }
         guard let src = makeSource() else {
             throw ActionExecutorError.eventCreationFailed
@@ -477,6 +495,7 @@ public final class ActionExecutor: @unchecked Sendable {
         // Send character-by-character via UTF-16 Unicode payload (bypasses IME state cleanly, supports CJK & symbols)
         for scalarCluster in text {
             try checkGeneration(expectedGeneration)
+            if let focusBounds { try prepareKeyboard(in: focusBounds, verify: true) }
             var utf16 = Array(String(scalarCluster).utf16)
             guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else {
@@ -486,11 +505,14 @@ public final class ActionExecutor: @unchecked Sendable {
             up.flags = []
             down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
             up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
-            stampAndPost(down)
-            if keystrokeDelayNanoseconds > 0 {
-                try await Task.sleep(nanoseconds: keystrokeDelayNanoseconds)
+            try checkGeneration(expectedGeneration)
+            do {
+                stampAndPost(down)
+                defer { stampAndPost(up) }
+                if keystrokeDelayNanoseconds > 0 {
+                    try await Task.sleep(nanoseconds: keystrokeDelayNanoseconds)
+                }
             }
-            stampAndPost(up)
             if keystrokeDelayNanoseconds > 0 {
                 try await Task.sleep(nanoseconds: keystrokeDelayNanoseconds)
             }

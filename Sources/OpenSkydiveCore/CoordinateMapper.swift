@@ -31,7 +31,7 @@ public struct CoordinateMapper: Sendable, Equatable {
         let clampedY = min(max(normY, 0.0), Double(Self.scale))
         let x = cgDisplayBounds.origin.x + (CGFloat(clampedX) / Self.scale) * cgDisplayBounds.width
         let y = cgDisplayBounds.origin.y + (CGFloat(clampedY) / Self.scale) * cgDisplayBounds.height
-        return CGPoint(x: x, y: y)
+        return CGPoint(x: min(x, cgDisplayBounds.maxX - 1), y: min(y, cgDisplayBounds.maxY - 1))
     }
 
     /// Converts a relative normalized delta [-1000, 1000] to logical point delta.

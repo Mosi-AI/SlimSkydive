@@ -273,6 +273,7 @@ public struct RollingContext: Sendable {
     public struct TurnRecord: Sendable {
         public let stepNumber: Int
         public let frameMetaText: String
+        public var overviewBase64: String?
         public var jpegBase64: String?
         public var modelResponseDSL: String
     }
@@ -305,11 +306,12 @@ public struct RollingContext: Sendable {
         return lines.joined(separator: "\n")
     }
 
-    public mutating func beginTurn(stepNumber: Int, frameMetaText: String, jpegData: Data) {
+    public mutating func beginTurn(stepNumber: Int, frameMetaText: String, jpegData: Data, overview: Data? = nil) {
         turns.append(
             TurnRecord(
                 stepNumber: stepNumber,
                 frameMetaText: frameMetaText,
+                overviewBase64: overview?.base64EncodedString(),
                 jpegBase64: jpegData.base64EncodedString(),
                 modelResponseDSL: ""
             )
@@ -326,6 +328,7 @@ public struct RollingContext: Sendable {
         guard turns.count > maxRetainedFrames else { return }
         let cutoff = turns.count - maxRetainedFrames
         for idx in 0..<cutoff {
+            turns[idx].overviewBase64 = nil
             turns[idx].jpegBase64 = nil
         }
     }
@@ -352,6 +355,9 @@ public struct RollingContext: Sendable {
                 ])
             }
 
+            if let overview = turn.overviewBase64 {
+                userParts.append(["inlineData": ["mimeType": "image/jpeg", "data": overview]])
+            }
             contents.append([
                 "role": "user",
                 "parts": userParts
@@ -382,7 +388,7 @@ public struct RollingContext: Sendable {
         for (index, turn) in turns.enumerated() {
             let header = (index == 0) ? "\(formattedGoalHeader())\n\(turn.frameMetaText)" : turn.frameMetaText
             if let b64 = turn.jpegBase64 {
-                let contentParts: [[String: Any]] = [
+                var contentParts: [[String: Any]] = [
                     [
                         "type": "text",
                         "text": header
@@ -394,6 +400,9 @@ public struct RollingContext: Sendable {
                         ]
                     ]
                 ]
+                if let overview = turn.overviewBase64 {
+                    contentParts.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(overview)"]])
+                }
                 messages.append([
                     "role": "user",
                     "content": contentParts

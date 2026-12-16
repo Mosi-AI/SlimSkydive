@@ -1,6 +1,6 @@
-# 🪂 OpenSkydive
+# 🪂 SlimSkydive
 
-**OpenSkydive** 是一个受 OpenAI `Skydive.app` 启发的**纯原生 macOS 极速桌面操控智能体（Low-Latency Native Computer Use Agent）**，基于 **Swift 6 + ScreenCaptureKit + CoreGraphics + Accessibility + CoreAudio** 单进程构建，**零第三方依赖**。
+**SlimSkydive** 是一个受 OpenAI `Skydive.app` 启发的**纯原生 macOS 极速桌面操控智能体（Low-Latency Native Computer Use Agent）**，基于 **Swift 6 + ScreenCaptureKit + CoreGraphics + Accessibility + CoreAudio** 单进程构建，**零第三方依赖**。
 
 它致力于解决传统桌面 Agent “截屏慢、JSON Tool Call 冗长、抢夺用户真实鼠标、弹窗抢焦点、语音对话打断音乐”的痛点，在公开多模态 API 之上探索逼近原生级的**流式桌面交互与全双工「只听不说」语音操控体验**。
 
@@ -49,7 +49,7 @@
 │   └── OpenSkydiveTests/              # Swift Testing 核心单元测试套件
 ├── scripts/
 │   ├── setup-cert.sh                  # 一键生成本机固定代码签名证书（永久保留 macOS 权限）
-│   └── build-app.sh                   # Release 编译并打包签名 dist/OpenSkydive.app
+│   └── build-app.sh                   # Release 编译并打包签名 dist/SlimSkydive.app
 └── docs/
     ├── architecture.md                # OpenSkydive 系统架构、模块与 Micro-DSL 详细设计文档
     ├── skydive-architecture-analysis.md # OpenAI Skydive 客户端架构与 WebRTC 机制逆向分析
@@ -79,14 +79,14 @@ macOS 的「辅助功能」与「屏幕录制」权限与应用的签名绑定�
 ### 3. 编译并打包为独立 macOS `.app` 运行（主力方式）
 
 ```bash
-# 1. Release 编译并打包签名到 ./dist/OpenSkydive.app
+# 1. Release 编译并打包签名到 ./dist/SlimSkydive.app
 ./scripts/build-app.sh
 
 # 2. 启动桌面常驻应用
-open ./dist/OpenSkydive.app
+open ./dist/SlimSkydive.app
 ```
 
-首次启动时，悬浮窗会自动检测权限状态并提供一键跳转按钮，请在 **系统设置 → 隐私与安全性** 中为 `OpenSkydive.app` 勾选：
+首次启动时，悬浮窗会自动检测权限状态并提供一键跳转按钮，请在 **系统设置 → 隐私与安全性** 中为 `SlimSkydive.app` 勾选：
 1. **辅助功能（Accessibility）**：用于注入键鼠操作与监听 `Esc` 急停；
 2. **屏幕与系统音频录制（Screen Recording）**：用于常驻 `ScreenCaptureKit` 观察桌面；
 3. **麦克风（Microphone，可选）**：首次点击 `🎙️ 语音(⌥V)` 时按需授权即可。
@@ -161,6 +161,18 @@ tail -f /tmp/openskydive.log
   - [x] `0.0ms` 事件抑制消除、`0x534B5944` 合成魔数识别、批级焦点保持与真人鼠标毫秒级归还
   - [x] 纯麦克风采集 `LiveAudioEngine`（自适应底噪门限 + 抗混叠 16kHz 降采样 + 外设热插拔）
   - [x] `GeminiLiveSession` 全双工「只听不说」实时转写、外语歌词幻觉过滤、飞行中插话改向与语音急停
+
+### 双屏视觉工作区
+
+在悬浮窗中点击「工作区 · 单屏」，选取带有显示器名称的「双屏」组合。菜单栏 🪂 的「选择工作区」也可以打开同一个菜单。如果菜单只提供「单屏」，请在 macOS「系统设置 → 显示器」中将第二块屏幕设为扩展显示器。
+
+选择后，从浮窗输入任务或用语音发令。例如，在左屏打开 PDF，右屏打开备忘录，输入「把左屏表格中的预算和实际支出抄到右屏备忘录，再核对一遍」。
+
+每轮向配置的视觉模型发送两张 JPEG：当前操作屏的详图（长边最多 1280 像素）及另一屏的缩略图（最多 640 像素），并附上两屏的桌面位置。第一步以菜单组合中的第一块屏为操作屏。模型用单独一行 `display 1` 或 `display 2` 切换，下轮收到新详图后按目标屏自身的 `0..1000` 坐标操作。键盘输入会检查前台应用的焦点窗口所在屏幕。
+
+选择其他组合或单屏会清空本轮会话历史。新会话默认单屏。布局改变或显示器断开时，重新选择工作区后可继续。本版支持两块独立扩展屏，拖拽限于当前屏幕。
+
+**双屏验收**：分别将副屏放在主屏左侧和上方，在同一应用的两块屏幕各打开一个文档，执行跨屏抄录，检查文字只进入目标文档。再次执行任务并在等待响应时拔下副屏，检查任务中断。对同一任务分别记录单屏和双屏日志中的逐步 JPEG 大小及总耗时；JPEG 大小为本轮图像的编码大小。
 
 ### 🚧 待办规划（Next Milestones — 持续逼近原版 Skydive 极限）
 

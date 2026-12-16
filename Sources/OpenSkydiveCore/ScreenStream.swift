@@ -387,6 +387,35 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
         )
     }
 
+    /// Strict, display-specific snapshots. A missing selected display must never fall back to another one.
+    static func workspaceFrames(_ workspace: DisplayWorkspace, active: Int, pointer: CGPoint) async throws -> (CapturedFrame, CapturedFrame) {
+        try workspace.validate()
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let excluded = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        func capture(_ index: Int, dimension: Int) async throws -> CapturedFrame {
+            let target = workspace.displays[index]
+            guard let display = content.displays.first(where: { $0.displayID == target.id }) else { throw WorkspaceError.layout }
+            let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+            let config = SCStreamConfiguration()
+            let size = scaledDimensions(width: Int(target.bounds.width), height: Int(target.bounds.height), maxDimension: dimension)
+            config.width = size.width
+            config.height = size.height
+            config.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let mapper = CoordinateMapper(cgDisplayBounds: target.bounds)
+            let cursor = mapper.toNormalized(screenPoint: pointer)
+            let start = ContinuousClock.now
+            let jpeg = try encodeWithCursor(image: image, cursorNormalized: cursor, quality: 0.62, showPointer: index == active)
+            return CapturedFrame(jpegData: jpeg, imageWidth: image.width, imageHeight: image.height,
+                                 mapper: mapper, cursorNormalized: cursor, captureTimestampMs: nowMs(),
+                                 encodeDurationMs: AgentSession.ms(from: start, to: .now))
+        }
+        let detail = try await capture(active, dimension: 1280)
+        let overview = try await capture(1 - active, dimension: 640)
+        try workspace.validate()
+        return (detail, overview)
+    }
+
     // MARK: - Helpers
 
     private static func nowMs() -> UInt64 {
@@ -411,7 +440,8 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
         targetWidth: Int? = nil,
         targetHeight: Int? = nil,
         cursorNormalized: (x: Int, y: Int),
-        quality: Double
+        quality: Double,
+        showPointer: Bool = true
     ) throws -> Data {
         let w = targetWidth ?? image.width
         let h = targetHeight ?? image.height
@@ -438,7 +468,7 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
         let cx = (CGFloat(cursorNormalized.x) / 1000.0) * CGFloat(w)
         let cy = CGFloat(h) - (CGFloat(cursorNormalized.y) / 1000.0) * CGFloat(h)
 
-        drawHighContrastCursor(in: ctx, tipX: cx, tipY: cy)
+        if showPointer { drawHighContrastCursor(in: ctx, tipX: cx, tipY: cy) }
 
         guard let composited = ctx.makeImage() else {
             throw ScreenStreamError.jpegEncodingFailed
