@@ -1,6 +1,6 @@
-# 🪂 OpenSkydive
+# 🪂 SlimSkydive
 
-**OpenSkydive** 是一个受 OpenAI `Skydive.app` 启发的**纯原生 macOS 极速桌面操控智能体（Low-Latency Native Computer Use Agent）**，基于 **Swift 6 + ScreenCaptureKit + CoreGraphics + Accessibility + CoreAudio** 单进程构建，**零第三方依赖**。
+**SlimSkydive** 是一个受 OpenAI `Skydive.app` 启发的**纯原生 macOS 极速桌面操控智能体（Low-Latency Native Computer Use Agent）**，基于 **Swift 6 + ScreenCaptureKit + CoreGraphics + Accessibility + CoreAudio** 单进程构建，**零第三方依赖**。
 
 它致力于解决传统桌面 Agent “截屏慢、JSON Tool Call 冗长、抢夺用户真实鼠标、弹窗抢焦点、语音对话打断音乐”的痛点，在公开多模态 API 之上探索逼近原生级的**流式桌面交互与全双工「只听不说」语音操控体验**。
 
