@@ -12,6 +12,7 @@ public enum ActionExecutorError: LocalizedError {
     case accessibilityPermissionDenied
     case staleGeneration
     case unknownKey(String)
+    case invalidScrollOffset
     case eventCreationFailed
 
     public var errorDescription: String? {
@@ -22,6 +23,8 @@ public enum ActionExecutorError: LocalizedError {
             return "指令所属帧代际已过期（已被用户打断或取消）。"
         case .unknownKey(let k):
             return "未识别的按键名称: \(k)"
+        case .invalidScrollOffset:
+            return "滚动距离超出系统输入事件支持的范围。"
         case .eventCreationFailed:
             return "无法创建底层 CGEvent 输入事件。"
         }
@@ -183,6 +186,9 @@ public final class ActionExecutor: @unchecked Sendable {
             try await performNonHijackingDrag(from: start, to: end, expectedGeneration: expectedGeneration)
 
         case .scroll(let dy, let dx, let optX, let optY):
+            guard let vertical = Int32(exactly: dy), let horizontal = Int32(exactly: dx) else {
+                throw ActionExecutorError.invalidScrollOffset
+            }
             let scrollTarget: CGPoint
             if let nx = optX, let ny = optY {
                 scrollTarget = mapper.toScreenPoint(normX: nx, normY: ny)
@@ -192,10 +198,10 @@ public final class ActionExecutor: @unchecked Sendable {
                 scrollTarget = resolved.point
             }
             writeVirtualPointer(scrollTarget)
-            onVirtualCursorEvent?(.scroll(cgPoint: scrollTarget, dy: Int32(dy)))
+            onVirtualCursorEvent?(.scroll(cgPoint: scrollTarget, dy: vertical))
             try await performNonHijackingScroll(
-                dy: Int32(dy),
-                dx: Int32(dx),
+                dy: vertical,
+                dx: horizontal,
                 at: scrollTarget,
                 expectedGeneration: expectedGeneration
             )
@@ -237,7 +243,7 @@ public final class ActionExecutor: @unchecked Sendable {
             try checkGeneration(expectedGeneration)
 
         case .selectDisplay: throw WorkspaceError.selection
-        case .done, .ask:
+        case .annotate, .clearAnnotations, .done, .ask:
             break
         }
     }

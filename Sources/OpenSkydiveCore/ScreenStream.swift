@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 
 public struct CapturedFrame: Sendable {
     public let jpegData: Data
+    public let displayID: CGDirectDisplayID
     public let imageWidth: Int
     public let imageHeight: Int
     public let mapper: CoordinateMapper
@@ -78,21 +79,19 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
 
     /// Starts the background resident SCStream on the active target display (or `preferredDisplayID`).
     public func start(preferredDisplayID: CGDirectDisplayID? = nil) async throws {
-        if isRunning { return }
-
-        if let existingTask: Task<Void, Error> = lock.withLock({ startInFlightTask }) {
-            try await existingTask.value
-            return
-        }
-
-        let task = Task<Void, Error> {
-            defer {
-                self.lock.withLock { self.startInFlightTask = nil }
+        let task: Task<Void, Error>? = lock.withLock {
+            guard stream == nil else { return nil }
+            if let startInFlightTask { return startInFlightTask }
+            let task = Task<Void, Error> {
+                defer {
+                    self.lock.withLock { self.startInFlightTask = nil }
+                }
+                try await self.performStart(preferredDisplayID: preferredDisplayID)
             }
-            try await self.performStart(preferredDisplayID: preferredDisplayID)
+            startInFlightTask = task
+            return task
         }
-        lock.withLock { startInFlightTask = task }
-        try await task.value
+        try await task?.value
     }
 
     public func setLockedDisplayID(_ displayID: CGDirectDisplayID?) {
@@ -267,6 +266,8 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
             self.stream = newStream
             self.activeFilter = filter
             self.activeStreamConfig = config
+            self.slot.pixelBuffer = nil
+            self.slot.timestampMs = 0
             self.slot.displayID = display.displayID
             self.slot.displayBounds = bounds
         }
@@ -295,25 +296,32 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
         virtualCursorPoint: CGPoint? = nil
     ) async throws -> CapturedFrame {
         let desiredDisplayID = effectiveTargetDisplayID()
-        let currentDisplayID: CGDirectDisplayID? = lock.withLock {
-            stream != nil ? slot.displayID : nil
+        // An in-flight warm-up may have started on another screen before the user chose a target.
+        try await start(preferredDisplayID: desiredDisplayID)
+        try Task.checkCancellation()
+        let currentDisplay: (id: CGDirectDisplayID, bounds: CGRect)? = lock.withLock {
+            stream != nil ? (slot.displayID, slot.displayBounds) : nil
         }
 
-        if let curID = currentDisplayID, curID != desiredDisplayID {
-            DiagnosticLog.info("Frontmost app moved to display \(desiredDisplayID) (was \(curID)) -> switching ScreenStream display")
+        if let currentDisplay,
+           CGDisplayIsActive(desiredDisplayID) != 0,
+           currentDisplay.id != desiredDisplayID || currentDisplay.bounds != CGDisplayBounds(desiredDisplayID) {
+            DiagnosticLog.info("ScreenStream target changed to display \(desiredDisplayID); restarting capture")
             await stop()
-        }
-
-        if !isRunning {
+            try Task.checkCancellation()
             try await start(preferredDisplayID: desiredDisplayID)
         }
 
         let encodeStart = ContinuousClock.now
 
-        let (pixelBufferOpt, captureTs, bounds, filterOpt, configOpt): (
-            CVPixelBuffer?, UInt64, CGRect, SCContentFilter?, SCStreamConfiguration?
+        let (pixelBufferOpt, captureTs, displayID, bounds, filterOpt, configOpt): (
+            CVPixelBuffer?, UInt64, CGDirectDisplayID, CGRect, SCContentFilter?, SCStreamConfiguration?
         ) = lock.withLock {
-            (slot.pixelBuffer, slot.timestampMs, slot.displayBounds, activeFilter, activeStreamConfig)
+            (slot.pixelBuffer, slot.timestampMs, slot.displayID, slot.displayBounds, activeFilter, activeStreamConfig)
+        }
+        if CGDisplayIsActive(desiredDisplayID) != 0,
+           displayID != desiredDisplayID || bounds != CGDisplayBounds(desiredDisplayID) {
+            throw ScreenStreamError.frameUnavailable
         }
 
         let mapper = CoordinateMapper(cgDisplayBounds: bounds)
@@ -378,6 +386,7 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
 
         return CapturedFrame(
             jpegData: jpegData,
+            displayID: displayID,
             imageWidth: width,
             imageHeight: height,
             mapper: mapper,
@@ -406,7 +415,7 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
             let cursor = mapper.toNormalized(screenPoint: pointer)
             let start = ContinuousClock.now
             let jpeg = try encodeWithCursor(image: image, cursorNormalized: cursor, quality: 0.62, showPointer: index == active)
-            return CapturedFrame(jpegData: jpeg, imageWidth: image.width, imageHeight: image.height,
+            return CapturedFrame(jpegData: jpeg, displayID: target.id, imageWidth: image.width, imageHeight: image.height,
                                  mapper: mapper, cursorNormalized: cursor, captureTimestampMs: nowMs(),
                                  encodeDurationMs: AgentSession.ms(from: start, to: .now))
         }
@@ -600,16 +609,21 @@ extension ScreenStream: SCStreamOutput, SCStreamDelegate {
         }
 
         let ts = Self.nowMs()
-        lock.lock()
-        slot.pixelBuffer = pixelBuffer
-        slot.timestampMs = ts
-        lock.unlock()
+        lock.withLock {
+            // A queued callback from the previous display cannot update the new display's frame.
+            guard self.stream === stream else { return }
+            slot.pixelBuffer = pixelBuffer
+            slot.timestampMs = ts
+        }
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        lock.lock()
-        self.stream = nil
-        self.slot.pixelBuffer = nil
-        lock.unlock()
+        lock.withLock {
+            guard self.stream === stream else { return }
+            self.stream = nil
+            activeFilter = nil
+            activeStreamConfig = nil
+            slot.pixelBuffer = nil
+        }
     }
 }
