@@ -15,12 +15,15 @@ public enum DSLAction: Sendable, Equatable {
     case scroll(dy: Int, dx: Int, x: Double? = nil, y: Double? = nil)
     /// On-demand Accessibility UI tree query (`inspect` or `inspect X,Y`).
     case inspect(x: Double? = nil, y: Double? = nil)
+    case annotate(ScreenAnnotation)
+    case clearAnnotations
     /// Streaming text typing chunk (`skydive-instant-typing` equivalent).
     case typeDelta(String)
     /// Marks completion of a streaming `text ...` line.
     case typeLineFinished
     case pressKey(String)
     case hotkey([String])
+    case selectDisplay(Int?)
     case openApp(String)
     case wait(milliseconds: Int)
     case done(summary: String)
@@ -47,7 +50,11 @@ public struct StreamingDSLParser: Sendable {
 
         for ch in chunk {
             if ch == "\r" { continue }
-            if ch == "\n" {
+            if ch == "\n" || ch == "\r\n" {
+                if !isStreamingTextLine, pendingDoneLines == nil, Self.hasOpenAnnotationLabel(lineBuffer) {
+                    lineBuffer.append("\n")
+                    continue
+                }
                 let finishedLine = lineBuffer
                 lineBuffer.removeAll(keepingCapacity: true)
                 if isStreamingTextLine {
@@ -136,6 +143,13 @@ public struct StreamingDSLParser: Sendable {
         let arg = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
 
         switch verb {
+        case "box", "circle", "arrow":
+            guard let shape = ScreenAnnotation.Shape(rawValue: verb),
+                  let annotation = parseAnnotation(shape, arg) else { return nil }
+            return .annotate(annotation)
+        case "clear_annotations":
+            return arg.isEmpty ? .clearAnnotations : nil
+        case "display": return .selectDisplay(Int(arg))
         case "move":
             guard let (v1, v2, isRel) = parsePair(arg) else { return nil }
             return isRel ? .moveRelative(dx: v1, dy: v2) : .moveAbsolute(x: v1, y: v2)
@@ -149,6 +163,9 @@ public struct StreamingDSLParser: Sendable {
             if case let (cx, cy, false)? = parsePair(arg) {
                 return .click(x: cx, y: cy, button: btn, count: isDouble ? 2 : 1)
             }
+            guard tokens.allSatisfy({ token in
+                MouseButtonKind(rawValue: token) != nil || token == "double" || Int(token).map { (1...3).contains($0) } == true
+            }) else { return nil }
             let count = tokens.compactMap(Int.init).filter({ $0 <= 3 }).first ?? (isDouble ? 2 : 1)
             return .click(x: nil, y: nil, button: btn, count: max(1, min(count, 3)))
 
@@ -156,13 +173,13 @@ public struct StreamingDSLParser: Sendable {
             if case let (cx, cy, false)? = parsePair(arg) {
                 return .click(x: cx, y: cy, button: .left, count: 2)
             }
-            return .click(x: nil, y: nil, button: .left, count: 2)
+            return arg.isEmpty ? .click(x: nil, y: nil, button: .left, count: 2) : nil
 
         case "right_click", "rightclick":
             if case let (cx, cy, false)? = parsePair(arg) {
                 return .click(x: cx, y: cy, button: .right, count: 1)
             }
-            return .click(x: nil, y: nil, button: .right, count: 1)
+            return arg.isEmpty ? .click(x: nil, y: nil, button: .right, count: 1) : nil
 
         case "drag":
             guard let (x, y, _) = parsePair(arg) else { return nil }
@@ -170,25 +187,24 @@ public struct StreamingDSLParser: Sendable {
 
         case "scroll":
             let lowerArg = arg.lowercased()
-            if lowerArg.hasPrefix("down") {
-                let amt = lowerArg.dropFirst(4).trimmingCharacters(in: .whitespaces)
-                let mag = abs(Int(amt) ?? 650)
-                return .scroll(dy: -mag, dx: 0, x: nil, y: nil)
-            }
-            if lowerArg.hasPrefix("up") {
-                let amt = lowerArg.dropFirst(2).trimmingCharacters(in: .whitespaces)
-                let mag = abs(Int(amt) ?? 650)
-                return .scroll(dy: mag, dx: 0, x: nil, y: nil)
+            if let direction = lowerArg.split(separator: " ", maxSplits: 1).first,
+               direction == "down" || direction == "up" {
+                let amount = lowerArg.dropFirst(direction.count).trimmingCharacters(in: .whitespaces)
+                guard let value = Int(amount.isEmpty ? "650" : amount),
+                      let magnitude = Int32(exactly: value.magnitude) else { return nil }
+                return .scroll(dy: direction == "down" ? -Int(magnitude) : Int(magnitude), dx: 0)
             }
             let nums = arg.split(whereSeparator: { $0 == "," || $0 == " " })
                 .map { String($0).trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
-            guard let dy = nums.first.flatMap({ Int($0) }) else { return nil }
-            let dx = nums.count > 1 ? (Int(nums[1]) ?? 0) : 0
-            if nums.count >= 4, let tx = Double(nums[2]), let ty = Double(nums[3]) {
-                return .scroll(dy: dy, dx: dx, x: tx, y: ty)
+            guard [1, 2, 4].contains(nums.count), let dy = Int32(nums[0]),
+                  let dx = Int32(nums.count > 1 ? nums[1] : "0") else { return nil }
+            if nums.count == 4 {
+                guard let tx = Double(nums[2]), tx.isFinite,
+                      let ty = Double(nums[3]), ty.isFinite else { return nil }
+                return .scroll(dy: Int(dy), dx: Int(dx), x: tx, y: ty)
             }
-            return .scroll(dy: dy, dx: dx, x: nil, y: nil)
+            return .scroll(dy: Int(dy), dx: Int(dx))
 
         case "inspect":
             if arg.isEmpty {
@@ -237,6 +253,62 @@ public struct StreamingDSLParser: Sendable {
         }
     }
 
+    private static func parseAnnotation(_ shape: ScreenAnnotation.Shape, _ text: String) -> ScreenAnnotation? {
+        let openingQuote = text.firstIndex(of: "\"") ?? text.endIndex
+        var label = ""
+        if openingQuote != text.endIndex {
+            guard let quoted = readAnnotationLabel(text[text.index(after: openingQuote)...]),
+                  text[text.index(after: quoted.end)...].allSatisfy(\.isWhitespace) else { return nil }
+            label = quoted.value
+        }
+        var coordinates = text[..<openingQuote].split { $0 == "," || $0.isWhitespace }
+        let labelPlacement: ScreenAnnotation.LabelPlacement
+        if coordinates.last?.lowercased() == "inside" {
+            coordinates.removeLast()
+            labelPlacement = .inside
+        } else {
+            labelPlacement = .outside
+        }
+        guard coordinates.count == 4,
+              let x1 = Double(coordinates[0]), let y1 = Double(coordinates[1]),
+              let x2 = Double(coordinates[2]), let y2 = Double(coordinates[3]) else { return nil }
+        return ScreenAnnotation(shape: shape, start: CGPoint(x: x1, y: y1),
+                                end: CGPoint(x: x2, y: y2), label: label,
+                                labelPlacement: labelPlacement)
+    }
+
+    private static func hasOpenAnnotationLabel(_ line: String) -> Bool {
+        guard let openingQuote = line.firstIndex(of: "\""),
+              let verb = line[..<openingQuote].split(whereSeparator: \.isWhitespace).drop(while: { $0 == "-" }).first,
+              ScreenAnnotation.Shape(rawValue: verb.lowercased()) != nil else { return false }
+        return readAnnotationLabel(line[line.index(after: openingQuote)...]) == nil
+    }
+
+    private static func readAnnotationLabel(_ tail: Substring) -> (value: String, end: String.Index)? {
+        var value = ""
+        var escaped = false
+        for index in tail.indices {
+            let character = tail[index]
+            if escaped {
+                switch character {
+                case "n": value.append("\n")
+                case "\"", "\\": value.append(character)
+                default:
+                    value.append("\\")
+                    value.append(character)
+                }
+                escaped = false
+            } else if character == "\"" {
+                return (value, index)
+            } else if character == "\\" {
+                escaped = true
+            } else {
+                value.append(character)
+            }
+        }
+        return nil
+    }
+
     private static func parsePair(_ text: String) -> (Double, Double, Bool)? {
         let cleaned = text.replacingOccurrences(of: "(", with: "")
             .replacingOccurrences(of: ")", with: "")
@@ -245,7 +317,7 @@ public struct StreamingDSLParser: Sendable {
             .filter { !$0.isEmpty }
         guard items.count >= 2,
               let a = Double(items[0]),
-              let b = Double(items[1]) else {
+              let b = Double(items[1]), a.isFinite, b.isFinite else {
             return nil
         }
         let isRelative = items[0].hasPrefix("+") || items[0].hasPrefix("-")
