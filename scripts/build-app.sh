@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "🔨 Building OpenSkydive (release)..."
+echo "🔨 Building SlimSkydive (release)..."
 swift build --disable-sandbox -c release
 
-APP_DIR="$ROOT_DIR/dist/OpenSkydive.app"
+APP_DIR="$ROOT_DIR/dist/SlimSkydive.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 
@@ -24,7 +24,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>OpenSkydive</string>
+    <string>SlimSkydive</string>
     <key>CFBundleExecutable</key>
     <string>OpenSkydive</string>
     <key>CFBundleIdentifier</key>
@@ -32,7 +32,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>OpenSkydive</string>
+    <string>SlimSkydive</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -46,11 +46,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>OpenSkydive 使用屏幕采集以实时观察桌面并协助完成操作。</string>
+    <string>SlimSkydive 使用屏幕采集以实时观察桌面并协助完成操作。</string>
     <key>NSAccessibilityUsageDescription</key>
-    <string>OpenSkydive 使用辅助功能模拟点击与键入，并在检测到您触碰鼠标或键盘时立即急停退让。</string>
+    <string>SlimSkydive 使用辅助功能模拟点击与键入，并在检测到您触碰鼠标或键盘时立即急停退让。</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>OpenSkydive 使用麦克风进行 Gemini Live 全双工实时语音对话与桌面操控。</string>
+    <string>SlimSkydive 使用麦克风进行 Gemini Live 全双工实时语音对话与桌面操控。</string>
 </dict>
 </plist>
 PLIST

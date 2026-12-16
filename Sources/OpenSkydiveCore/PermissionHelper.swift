@@ -59,7 +59,7 @@ public enum PermissionHelper {
         }
     }
 
-    /// Highlights `OpenSkydive.app` directly in Finder so the user can drag-and-drop it into System Settings in 1 second.
+    /// Highlights `SlimSkydive.app` directly in Finder so the user can drag-and-drop it into System Settings in 1 second.
     @MainActor
     public static func revealCurrentAppInFinder() {
         let bundleURL = Bundle.main.bundleURL

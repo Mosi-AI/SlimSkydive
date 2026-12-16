@@ -33,9 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        setupStatusItem()
+        NotificationCenter.default.addObserver(self, selector: #selector(layoutChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
         setupVirtualCursorOverlay()
         setupFloatingPanel()
+        setupStatusItem()
 
         // Register Option+Space (launcher) and Option+V (hands-free voice toggle) global shortcuts
         hotKey = GlobalHotKey(
@@ -68,19 +70,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = item.button {
             btn.title = "🪂"
-            btn.toolTip = "OpenSkydive (Option+Space)"
+            btn.toolTip = "SlimSkydive (Option+Space)"
         }
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "显示 / 隐藏面板 (⌥Space)", action: #selector(togglePanelAction), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "🎙️ 开启 / 关闭 Gemini Live 语音", action: #selector(toggleLiveAction), keyEquivalent: "l"))
         menu.addItem(NSMenuItem(title: "急停当前任务", action: #selector(stopTaskAction), keyEquivalent: "."))
+        let workspace = menu.addItem(withTitle: "选择工作区", action: nil, keyEquivalent: "")
+        workspace.submenu = composerController?.makeWorkspaceMenu()
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "退出 OpenSkydive", action: #selector(quitAction), keyEquivalent: "q"))
-        for menuItem in menu.items {
+        menu.addItem(NSMenuItem(title: "退出 SlimSkydive", action: #selector(quitAction), keyEquivalent: "q"))
+        for menuItem in menu.items where menuItem.action != nil {
             menuItem.target = self
         }
         item.menu = menu
         self.statusItem = item
+    }
+
+    @objc private func layoutChanged() {
+        session.validateWorkspace()
+        guard let controller = composerController else { return }
+        let displayKey = NSDeviceDescriptionKey("NSScreenNumber")
+        let pinnedID = controller.pinnedScreen?.deviceDescription[displayKey] as? NSNumber
+        let screen = NSScreen.screens.first { ($0.deviceDescription[displayKey] as? NSNumber) == pinnedID }
+        controller.positionPanel(on: screen ?? Self.screenContainingMouse())
     }
 
     private func setupVirtualCursorOverlay() {
@@ -95,9 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupFloatingPanel() {
         let controller = FloatingComposerController(session: session)
-        let screen = Self.screenContainingMouse()
-        controller.pinnedScreen = screen
-        positionPanelNearTopCenter(controller.panel, on: screen)
+        controller.positionPanel(on: Self.screenContainingMouse())
         self.composerController = controller
     }
 
@@ -106,13 +117,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
-    }
-
-    private func positionPanelNearTopCenter(_ p: NSPanel, on targetScreen: NSScreen?) {
-        guard let visible = targetScreen?.visibleFrame else { return }
-        let x = visible.midX - p.frame.width / 2
-        let y = visible.maxY - p.frame.height - 60
-        p.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
     func togglePanel() {
@@ -134,8 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.previousTargetApp = lastExternalApp
         let mouseScreen = Self.screenContainingMouse()
         if !controller.panel.isVisible || controller.pinnedScreen !== mouseScreen {
-            controller.pinnedScreen = mouseScreen
-            positionPanelNearTopCenter(controller.panel, on: mouseScreen)
+            controller.positionPanel(on: mouseScreen)
         }
         session.warmUp()
         // CRITICAL: Because `FloatingComposerPanel` is `.nonactivatingPanel`, `makeKeyAndOrderFront`
@@ -186,11 +189,11 @@ struct OpenSkydiveEntry {
 
         if args.first == "--help" || args.first == "-h" {
             print("""
-            OpenSkydive v0.5.0 — Native macOS Low-Latency Computer Use Agent
+            SlimSkydive v0.5.0 — Native macOS Low-Latency Computer Use Agent
 
             用法:
               1) 悬浮窗交互模式 (推荐打包 .app 运行，按 Option+Space 呼出面板，按 Option+V 开关语音):
-                 ./scripts/build-app.sh && open ./dist/OpenSkydive.app
+                 ./scripts/build-app.sh && open ./dist/SlimSkydive.app
 
               2) 命令行单次任务模式:
                  swift run OpenSkydive "帮我打开浏览器搜索 OpenAI Skydive"
@@ -210,7 +213,7 @@ struct OpenSkydiveEntry {
         if !args.isEmpty {
             let goal = args.joined(separator: " ")
             let cfg = GeminiConfiguration.loadFromEnvironment()
-            print("🪂 OpenSkydive CLI 模式启动 | 通道: \(cfg.backend.displayName) | 模型: \(cfg.model)")
+            print("🪂 SlimSkydive CLI 模式启动 | 通道: \(cfg.backend.displayName) | 模型: \(cfg.model)")
             print("🎯 目标: \(goal)")
             print("💡 提示: 执行期间移动鼠标、点击或按 Esc / Cmd+. 可随时急停接管。\n")
 

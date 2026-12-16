@@ -2,6 +2,10 @@ import AppKit
 import Combine
 import OpenSkydiveCore
 
+private final class ComposerDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 @MainActor
 final class FloatingComposerPanel: NSPanel {
     var onCommandK: (() -> Void)?
@@ -9,7 +13,7 @@ final class FloatingComposerPanel: NSPanel {
     init(contentView: NSView) {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 670, height: 140),
-            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -22,6 +26,7 @@ final class FloatingComposerPanel: NSPanel {
         self.titleVisibility = .hidden
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = true
+        self.minSize = NSSize(width: 440, height: 84)
         self.backgroundColor = .clear
         self.isOpaque = false
         self.hasShadow = true
@@ -48,7 +53,14 @@ final class FloatingComposerPanel: NSPanel {
 /// Pure AppKit HUD controller with multi-turn follow-up conversation memory, expandable selectable/clickable Answer Card,
 /// 1-click Fast/Balanced/Smart model preset switcher, and automatic permission guidance.
 @MainActor
-final class FloatingComposerController: NSObject, NSTextFieldDelegate {
+final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowDelegate, NSMenuDelegate {
+    private static let preferredWidth: CGFloat = 660
+    private static let preferredMinimumHeight: CGFloat = 160
+    private static let screenMargin: CGFloat = 12
+    private static let horizontalInset: CGFloat = 16
+    private static let verticalInset: CGFloat = 14
+    private static let answerInset: CGFloat = 11
+
     private static let quickPresetModels: [(label: String, model: String, forceOfficialGemini: Bool, tip: String)] = [
         ("⚡极速", "qwen3-vl-plus", false, "qwen3-vl-plus (~0.8s 首字，专精 0..1000 视觉点击坐标)"),
         ("🚀直连", "gemini-3.5-flash-lite", true, "Google 官方直连 gemini-3.5-flash-lite (~1.2s 首字，免中转延迟)"),
@@ -60,6 +72,12 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
     private var cancellables: Set<AnyCancellable> = []
 
     private let rootEffectView = NSVisualEffectView()
+    private let composerScrollView = NSScrollView()
+    private let composerDocumentView = ComposerDocumentView()
+    private let mainStack = NSStackView()
+    private var stackWidthConstraint: NSLayoutConstraint?
+    private var userResized = false
+    private var updatingLayout = false
     private let statusDot = NSView()
     private let promptField = NSTextField()
     private let liveVoiceButton = NSButton()
@@ -70,6 +88,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
     private let closeButton = NSButton()
 
     private let statusLabel = NSTextField(labelWithString: "")
+    private let workspaceButton = NSButton()
     private let quickModelSegment = NSSegmentedControl()
     private let telemetryBadge = NSTextField(labelWithString: "")
 
@@ -102,7 +121,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
     private var isRunningTask = false
     weak var previousTargetApp: NSRunningApplication?
     /// Screen where the user summoned the panel — locked so resizing or activating apps on other screens never teleports the HUD.
-    var pinnedScreen: NSScreen?
+    private(set) var pinnedScreen: NSScreen?
 
     init(session: AgentSession) {
         self.session = session
@@ -112,12 +131,40 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
             self?.onNewConversationClicked()
         }
         buildUI()
+        panel.delegate = self
         bindSession()
         startPermissionMonitor()
     }
 
     func focusPrompt() {
         panel.makeFirstResponder(promptField)
+    }
+
+    func positionPanel(on screen: NSScreen?) {
+        pinnedScreen = screen
+        resizePanelToFit(centerAtTop: true)
+    }
+
+    func windowWillStartLiveResize(_ notification: Notification) {
+        userResized = true
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        NSSize(width: sender.frame.width, height: frameSize.height)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard !updatingLayout else { return }
+        resizePanelToFit()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        resizePanelToFit()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !updatingLayout else { return }
+        pinnedScreen = panel.screen
     }
 
     func triggerVoiceToggleFromHotKey() {
@@ -157,6 +204,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         promptField.cell?.wraps = false
         promptField.cell?.isScrollable = true
         promptField.cell?.sendsActionOnEndEditing = false
+        promptField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         promptField.delegate = self
         promptField.target = self
         promptField.action = #selector(onPromptSubmit)
@@ -225,6 +273,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         // Status, 1-Click Model Preset Switcher & Telemetry Row
         statusLabel.font = .systemFont(ofSize: 12)
         statusLabel.textColor = .secondaryLabelColor
+        statusLabel.maximumNumberOfLines = 1
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -244,10 +293,21 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         telemetryBadge.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         telemetryBadge.textColor = .secondaryLabelColor
         telemetryBadge.alignment = .right
+        telemetryBadge.lineBreakMode = .byTruncatingTail
+        telemetryBadge.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         telemetryBadge.setContentHuggingPriority(.required, for: .horizontal)
 
         let spacer = NSView()
-        let secondRow = NSStackView(views: [statusLabel, spacer, telemetryBadge, quickModelSegment])
+        workspaceButton.title = "工作区 · 单屏 ▾"
+        workspaceButton.bezelStyle = .rounded
+        workspaceButton.controlSize = .small
+        workspaceButton.toolTip = "选择 SlimSkydive 可以读取的显示器"
+        workspaceButton.target = self
+        workspaceButton.action = #selector(showWorkspaceMenu(_:))
+        workspaceButton.setContentHuggingPriority(.required, for: .horizontal)
+        workspaceButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let secondRow = NSStackView(views: [statusLabel, spacer, telemetryBadge, quickModelSegment, workspaceButton])
         secondRow.orientation = .horizontal
         secondRow.alignment = .centerY
         secondRow.spacing = 8
@@ -259,6 +319,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         permissionLabel.font = .systemFont(ofSize: 12, weight: .medium)
         permissionLabel.textColor = .systemOrange
         permissionLabel.lineBreakMode = .byTruncatingTail
+        permissionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let promptPermBtn = NSButton(title: "去系统设置授权", target: self, action: #selector(onOpenMissingPermissionSettings))
         promptPermBtn.bezelStyle = .rounded
@@ -268,7 +329,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         let revealAppBtn = NSButton(title: "📂 Finder定位App(直接拖入)", target: self, action: #selector(onRevealAppInFinder))
         revealAppBtn.bezelStyle = .rounded
         revealAppBtn.controlSize = .small
-        revealAppBtn.toolTip = "在 Finder 中高亮选中 OpenSkydive.app，可直接拖进系统设置列表"
+        revealAppBtn.toolTip = "在 Finder 中高亮选中 SlimSkydive.app，可直接拖进系统设置列表"
         revealAppBtn.setContentHuggingPriority(.required, for: .horizontal)
 
         let resetPermBtn = NSButton(title: "🔄 重弹授权框", target: self, action: #selector(onResetAndRepromptPermissions))
@@ -350,6 +411,13 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         liveApiKeyField.stringValue = cfg.geminiLiveApiKey
         liveApiKeyField.font = .systemFont(ofSize: 12)
 
+        for field in [baseURLField, apiKeyField, modelCombo, liveModelCombo, liveApiKeyField] {
+            field.usesSingleLineMode = true
+            field.cell?.wraps = false
+            field.cell?.isScrollable = true
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+
         let liveModelRow = NSStackView(views: [makeFixedLabel("Live 模型:"), liveModelCombo])
         liveModelRow.orientation = .horizontal
         liveModelRow.spacing = 8
@@ -376,26 +444,40 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         apiKeyRow.translatesAutoresizingMaskIntoConstraints = false
         modelRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let mainStack = NSStackView(views: [
+        let rows: [NSView] = [
             topRow,
             secondRow,
             answerCardContainer,
             permissionRow,
             logLabel,
             settingsContainer
-        ])
+        ]
+        rows.forEach { mainStack.addArrangedSubview($0) }
         mainStack.orientation = .vertical
         mainStack.alignment = .leading
         mainStack.spacing = 9
         mainStack.translatesAutoresizingMaskIntoConstraints = false
 
-        rootEffectView.addSubview(mainStack)
+        composerScrollView.drawsBackground = false
+        composerScrollView.hasVerticalScroller = true
+        composerScrollView.scrollerStyle = .overlay
+        composerScrollView.autohidesScrollers = true
+        composerScrollView.translatesAutoresizingMaskIntoConstraints = false
+        composerScrollView.documentView = composerDocumentView
+        composerDocumentView.addSubview(mainStack)
+        rootEffectView.addSubview(composerScrollView)
 
+        let stackWidth = mainStack.widthAnchor.constraint(equalToConstant: Self.preferredWidth - 2 * Self.horizontalInset)
+        stackWidthConstraint = stackWidth
         NSLayoutConstraint.activate([
-            mainStack.topAnchor.constraint(equalTo: rootEffectView.topAnchor, constant: 14),
-            mainStack.bottomAnchor.constraint(equalTo: rootEffectView.bottomAnchor, constant: -14),
-            mainStack.leadingAnchor.constraint(equalTo: rootEffectView.leadingAnchor, constant: 16),
-            mainStack.trailingAnchor.constraint(equalTo: rootEffectView.trailingAnchor, constant: -16),
+            composerScrollView.topAnchor.constraint(equalTo: rootEffectView.topAnchor),
+            composerScrollView.bottomAnchor.constraint(equalTo: rootEffectView.bottomAnchor),
+            composerScrollView.leadingAnchor.constraint(equalTo: rootEffectView.leadingAnchor),
+            composerScrollView.trailingAnchor.constraint(equalTo: rootEffectView.trailingAnchor),
+            mainStack.topAnchor.constraint(equalTo: composerDocumentView.topAnchor, constant: Self.verticalInset),
+            mainStack.leadingAnchor.constraint(equalTo: composerDocumentView.leadingAnchor, constant: Self.horizontalInset),
+            stackWidth,
+            topRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
             topRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             secondRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             answerCardContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
@@ -485,8 +567,8 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         NSLayoutConstraint.activate([
             cardStack.topAnchor.constraint(equalTo: answerCardContainer.topAnchor, constant: 8),
             cardStack.bottomAnchor.constraint(equalTo: answerCardContainer.bottomAnchor, constant: -8),
-            cardStack.leadingAnchor.constraint(equalTo: answerCardContainer.leadingAnchor, constant: 11),
-            cardStack.trailingAnchor.constraint(equalTo: answerCardContainer.trailingAnchor, constant: -11),
+            cardStack.leadingAnchor.constraint(equalTo: answerCardContainer.leadingAnchor, constant: Self.answerInset),
+            cardStack.trailingAnchor.constraint(equalTo: answerCardContainer.trailingAnchor, constant: -Self.answerInset),
             headerRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
             answerScrollView.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
             heightConstraint
@@ -506,6 +588,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         let para = NSMutableParagraphStyle()
         para.lineSpacing = 3.5
         para.paragraphSpacing = 4.0
+        para.lineBreakMode = .byWordWrapping
 
         let attr = NSMutableAttributedString(
             string: trimmed,
@@ -527,19 +610,22 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         }
 
         answerTextView.textStorage?.setAttributedString(attr)
-        let contentWidth: CGFloat = 606
-        answerTextView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: 40)
-        answerTextView.textContainer?.containerSize = NSSize(width: contentWidth, height: .greatestFiniteMagnitude)
+        answerTextView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        answerCardContainer.isHidden = false
+        updateNewChatVisibility()
+    }
+
+    private func resizeAnswer(to width: CGFloat) {
+        let contentWidth = max(1, width - 2 * Self.answerInset)
+        answerTextView.setFrameSize(NSSize(width: contentWidth, height: answerTextView.frame.height))
         if let layoutMgr = answerTextView.layoutManager, let container = answerTextView.textContainer {
             layoutMgr.ensureLayout(for: container)
             let usedHeight = ceil(layoutMgr.usedRect(for: container).height) + 8
-            answerScrollHeightConstraint?.constant = min(max(usedHeight, 34), 195)
+            answerScrollHeightConstraint?.constant = min(max(usedHeight, 34), 360)
         } else {
             answerScrollHeightConstraint?.constant = 72
         }
 
-        answerCardContainer.isHidden = false
-        updateNewChatVisibility()
     }
 
     private func defaultPromptPlaceholder() -> String {
@@ -758,6 +844,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
     private func updateStatusUI(_ st: AgentRunStatus) {
         let cfg = session.transceiver.currentConfiguration()
         syncQuickModelSegment(with: cfg)
+        workspaceButton.title = session.workspaceDisplayIDs.isEmpty ? "工作区 · 单屏 ▾" : "工作区 · 双屏 ▾"
 
         switch st {
         case .idle:
@@ -809,23 +896,95 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
         resizePanelToFit()
     }
 
-    private func resizePanelToFit() {
-        rootEffectView.layoutSubtreeIfNeeded()
-        let fitting = rootEffectView.fittingSize
-        let targetHeight = max(84, fitting.height)
-        var frame = panel.frame
-        let deltaY = targetHeight - frame.height
-        frame.size.width = 660
-        frame.size.height = targetHeight
-        frame.origin.y -= deltaY
+    private func resizePanelToFit(centerAtTop: Bool = false) {
+        resizePanelToFit(in: (pinnedScreen ?? panel.screen ?? NSScreen.main)?.visibleFrame, centerAtTop: centerAtTop)
+    }
 
-        // Keep strictly clamped within `pinnedScreen` so it never drifts or jumps to a neighbor monitor
-        if let screen = pinnedScreen {
-            let vis = screen.visibleFrame
-            frame.origin.x = min(max(frame.origin.x, vis.minX + 12), vis.maxX - frame.width - 12)
-            frame.origin.y = min(max(frame.origin.y, vis.minY + 12), vis.maxY - frame.height - 12)
+    private func resizePanelToFit(in visibleFrame: NSRect?, centerAtTop: Bool) {
+        guard let stackWidthConstraint, !updatingLayout else { return }
+        updatingLayout = true
+        defer { updatingLayout = false }
+        let available = visibleFrame?.insetBy(dx: Self.screenMargin, dy: Self.screenMargin)
+        let width = min(Self.preferredWidth, available?.width ?? Self.preferredWidth)
+        let stackWidth = max(1, width - 2 * Self.horizontalInset)
+        stackWidthConstraint.constant = stackWidth
+        if !answerCardContainer.isHidden { resizeAnswer(to: stackWidth) }
+
+        var contentHeight = max(84, ceil(mainStack.fittingSize.height) + 2 * Self.verticalInset)
+        let preferredHeight = userResized ? panel.frame.height : max(Self.preferredMinimumHeight, contentHeight)
+        let height = min(preferredHeight, available?.height ?? preferredHeight)
+        // Let the answer use the extra height the user creates by dragging.
+        if userResized, !answerCardContainer.isHidden, let answerScrollHeightConstraint {
+            let otherContentHeight = contentHeight - answerScrollHeightConstraint.constant
+            answerScrollHeightConstraint.constant = max(34, height - otherContentHeight)
+            contentHeight = max(84, ceil(mainStack.fittingSize.height) + 2 * Self.verticalInset)
         }
-        panel.setFrame(frame, display: true)
+        let oldFrame = panel.frame
+        var frame = NSRect(x: oldFrame.midX - width / 2, y: oldFrame.maxY - height, width: width, height: height)
+        if let available {
+            if centerAtTop {
+                frame.origin = NSPoint(x: available.midX - width / 2, y: available.maxY - height - 48)
+            }
+            frame.origin.x = min(max(frame.minX, available.minX), available.maxX - width)
+            frame.origin.y = min(max(frame.minY, available.minY), available.maxY - height)
+        }
+        composerDocumentView.setFrameSize(NSSize(width: width, height: contentHeight))
+        if !panel.inLiveResize, frame != oldFrame { panel.setFrame(frame, display: true) }
+        rootEffectView.layoutSubtreeIfNeeded()
+    }
+
+    func makeWorkspaceMenu() -> NSMenu {
+        let menu = NSMenu(title: "工作区")
+        menu.delegate = self
+        menuNeedsUpdate(menu)
+        return menu
+    }
+
+    @objc private func showWorkspaceMenu(_ sender: NSButton) {
+        makeWorkspaceMenu().popUp(positioning: nil, at: .zero, in: sender)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let displayKey = NSDeviceDescriptionKey("NSScreenNumber")
+        let displays = NSScreen.screens.compactMap { screen -> (id: CGDirectDisplayID, name: String)? in
+            guard let id = (screen.deviceDescription[displayKey] as? NSNumber)?.uint32Value,
+                  CGDisplayIsActive(id) != 0, CGDisplayIsInMirrorSet(id) == 0 else { return nil }
+            return (id, screen.localizedName)
+        }
+
+        menu.removeAllItems()
+        let selected = session.workspaceDisplayIDs
+        func addChoice(_ title: String, displays ids: [CGDirectDisplayID]) {
+            let item = menu.addItem(withTitle: title, action: #selector(selectWorkspace(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = ids
+            item.state = ids == selected ? .on : .off
+        }
+
+        addChoice("单屏", displays: [])
+        for (index, first) in displays.enumerated() {
+            for (otherIndex, second) in displays.enumerated() where otherIndex > index {
+                addChoice("双屏 · \(index + 1) \(first.name) + \(otherIndex + 1) \(second.name)",
+                          displays: [first.id, second.id])
+            }
+        }
+
+        if displays.count < 2 {
+            let hint = menu.addItem(withTitle: "双屏需要两块扩展显示器", action: nil, keyEquivalent: "")
+            hint.isEnabled = false
+        }
+    }
+
+    @objc private func selectWorkspace(_ sender: NSMenuItem) {
+        guard let ids = sender.representedObject as? [CGDirectDisplayID] else { return }
+        if ids.count == 2 {
+            session.selectWorkspace(first: ids[0], second: ids[1])
+        } else {
+            session.resetConversation()
+        }
+        currentAnswerPlainText = ""
+        answerCardContainer.isHidden = true
+        updateStatusUI(session.status)
     }
 
     @objc private func onQuickModelSelected() {
@@ -994,6 +1153,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate {
     /// - Preserves an already-locked display across follow-up turns (e.g. Chrome on Display 3 while HUD sits on Display 2).
     /// - Otherwise locks to `previousTargetApp`'s display if visible, falling back to `pinnedScreen`.
     private func lockAndActivateTargetDisplay(preserveExistingLock: Bool) {
+        if !session.workspaceDisplayIDs.isEmpty { return }
         if preserveExistingLock, let locked = session.screenStream.currentLockedDisplayID() {
             ScreenStream.activateTopWindowOnDisplay(locked)
             return

@@ -21,6 +21,7 @@ public enum DSLAction: Sendable, Equatable {
     case typeLineFinished
     case pressKey(String)
     case hotkey([String])
+    case selectDisplay(Int?)
     case openApp(String)
     case wait(milliseconds: Int)
     case done(summary: String)
@@ -136,6 +137,7 @@ public struct StreamingDSLParser: Sendable {
         let arg = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
 
         switch verb {
+        case "display": return .selectDisplay(Int(arg))
         case "move":
             guard let (v1, v2, isRel) = parsePair(arg) else { return nil }
             return isRel ? .moveRelative(dx: v1, dy: v2) : .moveAbsolute(x: v1, y: v2)

@@ -94,6 +94,16 @@ public enum AccessibilityInspector {
         }
     }
 
+    static func hasKeyboardFocus(in bounds: CGRect) -> Bool {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pid != ProcessInfo.processInfo.processIdentifier else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        guard let window = elementAttr(app, kAXFocusedWindowAttribute as CFString),
+              let frame = frameOf(window) else { return false }
+        return bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
     /// Returns a compact 1-line summary of the active window's normalized `0..1000` bounding box on `mapper.cgDisplayBounds`,
     /// preventing models from confusing "top of a floating app window" with `y=0` of the entire monitor!
     public static func activeWindowNormalizedBoundsSummary(mapper: CoordinateMapper) -> String? {
@@ -150,7 +160,8 @@ public enum AccessibilityInspector {
         mapper: CoordinateMapper,
         focusNormalized: (x: Double, y: Double)? = nil,
         maxElements: Int = 44,
-        timeBudgetMs: Double = 95.0
+        timeBudgetMs: Double = 95.0,
+        requireTargetDisplay: Bool = false
     ) -> String {
         guard AXIsProcessTrusted() else {
             return "[AX Inspect unavailable: Accessibility permission not granted]"
@@ -165,7 +176,7 @@ public enum AccessibilityInspector {
         if let info = targetInfo {
             pid = info.pid
             appName = info.appName
-        } else if let front = NSWorkspace.shared.frontmostApplication,
+        } else if !requireTargetDisplay, let front = NSWorkspace.shared.frontmostApplication,
                   front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             pid = front.processIdentifier
             appName = front.localizedName ?? "App"
@@ -180,7 +191,7 @@ public enum AccessibilityInspector {
         _ = AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         _ = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 
-        guard let rootWindow = resolveTargetAXWindow(axApp: axApp, displayBounds: displayBounds) else {
+        guard let rootWindow = resolveTargetAXWindow(axApp: axApp, displayBounds: displayBounds, requireTargetDisplay: requireTargetDisplay) else {
             return "[AX Inspect: \(appName) exposed no accessible window]"
         }
 
@@ -259,7 +270,7 @@ public enum AccessibilityInspector {
 
     // MARK: - AX Helpers
 
-    private static func resolveTargetAXWindow(axApp: AXUIElement, displayBounds: CGRect) -> AXUIElement? {
+    private static func resolveTargetAXWindow(axApp: AXUIElement, displayBounds: CGRect, requireTargetDisplay: Bool) -> AXUIElement? {
         var candidates: [AXUIElement] = []
         if let focused = elementAttr(axApp, kAXFocusedWindowAttribute as CFString) {
             candidates.append(focused)
@@ -278,7 +289,7 @@ public enum AccessibilityInspector {
                 return win
             }
         }
-        return candidates.first
+        return requireTargetDisplay ? nil : candidates.first
     }
 
     private static func extractInteractiveElement(

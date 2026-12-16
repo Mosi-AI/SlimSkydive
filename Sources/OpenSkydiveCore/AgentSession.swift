@@ -52,12 +52,32 @@ public final class AgentSession: ObservableObject {
         }
         ls.onVoiceCommandCommitted = { [weak self] command in
             guard let self else { return }
-            let targetDisplay = self.screenStream.effectiveTargetDisplayID()
-            ScreenStream.activateTopWindowOnDisplay(targetDisplay)
+            if self.workspace == nil {
+                ScreenStream.activateTopWindowOnDisplay(self.screenStream.effectiveTargetDisplayID())
+            }
             self.startTask(goal: command)
         }
         return ls
     }()
+
+    private var workspaceNeedsSelection = false
+    private var workspace: DisplayWorkspace?
+    public var workspaceDisplayIDs: [CGDirectDisplayID] { workspace?.displays.map(\.id) ?? [] }
+
+    public func selectWorkspace(first: CGDirectDisplayID, second: CGDirectDisplayID) {
+        resetConversation()
+        workspace = DisplayWorkspace(first, second)
+        validateWorkspace()
+    }
+
+    public func validateWorkspace() {
+        do { try workspace?.validate() }
+        catch {
+            workspaceNeedsSelection = true
+            stop()
+            status = .interrupted(reason: error.localizedDescription)
+        }
+    }
 
     public var maxSteps: Int = 15
     /// Settle pause (ms) after an action batch before grabbing the next frame from ScreenStream.
@@ -106,6 +126,7 @@ public final class AgentSession: ObservableObject {
         interruptionMonitor.disarm()
         executor.advanceGenerationAndRelease()
         executor.hideVirtualCursorOverlay()
+        activeRunID &+= 1
         activeTask?.cancel()
         activeTask = nil
         activeGoalText = ""
@@ -118,6 +139,8 @@ public final class AgentSession: ObservableObject {
     /// Clears multi-turn session history to start a brand-new topic.
     public func resetConversation() {
         stop()
+        workspaceNeedsSelection = false
+        workspace = nil
         conversationHistory.removeAll()
         actionLog.removeAll()
         latestTelemetry = nil
@@ -179,6 +202,10 @@ public final class AgentSession: ObservableObject {
     // MARK: - Core Streaming Closed Loop
 
     private func runLoop(goal: String, runID: UInt64) async {
+        if workspaceNeedsSelection {
+            status = .interrupted(reason: WorkspaceError.layout.localizedDescription)
+            return
+        }
         let perms = PermissionHelper.currentStatus()
         if !perms.allGranted {
             PermissionHelper.promptAndOpenSettingsForMissingPermissions()
@@ -194,7 +221,8 @@ public final class AgentSession: ObservableObject {
         interruptionMonitor.start()
 
         // Zero-LLM (<5ms) Instant Local Reflex Path for unambiguous single-step gestures ("往下滑", "刷新", "返回", "打开 Chrome")
-        if let reflex = LocalReflexRouter.match(goal: goal) {
+        let workspace = self.workspace
+        if workspace == nil, let reflex = LocalReflexRouter.match(goal: goal) {
             let reflexStart = ContinuousClock.now
             let targetDisp = screenStream.effectiveTargetDisplayID()
             let dispBounds = CGDisplayBounds(targetDisp)
@@ -211,10 +239,12 @@ public final class AgentSession: ObservableObject {
                 }
             } catch {
                 executor.endActionBatch()
+                guard !Task.isCancelled, activeRunID == runID else { return }
                 status = .failed(message: error.localizedDescription)
                 return
             }
             executor.endActionBatch()
+            guard !Task.isCancelled, activeRunID == runID else { return }
             let elapsedMs = Self.ms(from: reflexStart, to: .now)
             latestTelemetry = TurnTelemetry(
                 step: 1,
@@ -246,6 +276,7 @@ public final class AgentSession: ObservableObject {
         var lastFrameByteCount: Int = 0
         var repeatedNoOpStreak: Int = 0
 
+        var activeDisplay = 0
         for step in 1...maxSteps {
             if Task.isCancelled || activeRunID != runID { return }
 
@@ -254,24 +285,37 @@ public final class AgentSession: ObservableObject {
             status = .running(step: step, detail: "读取常驻屏幕帧...")
 
             let frame: CapturedFrame
+            let overview: CapturedFrame?
             do {
-                let targetBounds = CGDisplayBounds(screenStream.effectiveTargetDisplayID())
-                let vp = executor.currentVirtualPointer(in: targetBounds)
-                frame = try await screenStream.snapshotJPEG(virtualCursorPoint: vp)
+                if let workspace {
+                    let pointer = executor.currentVirtualPointer(in: workspace.displays[activeDisplay].bounds)
+                    let pair = try await ScreenStream.workspaceFrames(workspace, active: activeDisplay, pointer: pointer)
+                    frame = pair.0
+                    overview = pair.1
+                } else {
+                    let targetBounds = CGDisplayBounds(screenStream.effectiveTargetDisplayID())
+                    let vp = executor.currentVirtualPointer(in: targetBounds)
+                    frame = try await screenStream.snapshotJPEG(virtualCursorPoint: vp)
+                    overview = nil
+                }
+                guard !Task.isCancelled, activeRunID == runID else { return }
             } catch {
+                guard !Task.isCancelled, activeRunID == runID else { return }
                 executor.hideVirtualCursorOverlay()
                 status = .failed(message: error.localizedDescription)
                 appendLog("❌ 截屏失败: \(error.localizedDescription)")
                 return
             }
 
-            let frontApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Unknown"
-            var metaParts = ["Step \(step)", "FrontApp: \(frontApp)"]
+            let frontApp = workspace == nil ? NSWorkspace.shared.frontmostApplication?.localizedName : AccessibilityInspector.topmostWindow(in: frame.mapper.cgDisplayBounds)?.appName
+            var metaParts = ["Step \(step)", "FrontApp: \(frontApp ?? "Unknown")"]
             if let winSummary = AccessibilityInspector.activeWindowNormalizedBoundsSummary(mapper: frame.mapper) {
                 metaParts.append(winSummary)
             }
             metaParts.append("Cursor: \(frame.cursorNormalized.x),\(frame.cursorNormalized.y)")
             var metaText = metaParts.joined(separator: " | ")
+
+            if let workspace { metaText += "\n" + workspace.instructions(active: activeDisplay) }
 
             if repeatedNoOpStreak >= 1 {
                 metaText += "\n⚠️ LOOP WARNING: Your previous action (\(lastStepSignature)) repeated \(repeatedNoOpStreak)x without changing the screen! DO NOT repeat the same coordinates/keys! Use 'hotkey cmd+l' for browser URLs, pick a different '@ X,Y' from [AX Interactive Elements], or output 'done <summary>' if finished."
@@ -283,11 +327,11 @@ public final class AgentSession: ObservableObject {
                 mapper: frame.mapper,
                 focusNormalized: previousClickNormalized,
                 maxElements: 38,
-                timeBudgetMs: 48.0
+                timeBudgetMs: 48.0, requireTargetDisplay: workspace != nil
             )
             pendingAXContext = nil
             metaText += "\n" + axReport
-            rollingContext.beginTurn(stepNumber: step, frameMetaText: metaText, jpegData: frame.jpegData)
+            rollingContext.beginTurn(stepNumber: step, frameMetaText: metaText, jpegData: frame.jpegData, overview: overview?.jpegData)
 
             let expectedGen = executor.advanceGenerationAndRelease()
             // Do NOT arm physical mouse-move interruption while waiting for the model to think!
@@ -305,6 +349,10 @@ public final class AgentSession: ObservableObject {
 
             let dispatchActions: @Sendable ([DSLAction]) async throws -> Void = { [executor, interruptionMonitor, screenStream] actions in
                 for action in actions {
+                    try Task.checkCancellation()
+                    if parserBox.displaySwitch.targetIndex != nil || parserBox.terminalStatus != nil { return }
+                    if workspace != nil && parserBox.didOpenAppFence { return }
+                    try workspace?.validate()
                     if parserBox.didOpenAppFence {
                         // Allow coordinate-free keyboard shortcuts/typing right after `open <App>`; skip only blind mouse coordinates!
                         switch action {
@@ -320,6 +368,9 @@ public final class AgentSession: ObservableObject {
                     }
                     parserBox.recordFirstAction(since: turnStart)
                     switch action {
+                    case .selectDisplay(let number):
+                        guard workspace != nil else { throw WorkspaceError.selection }
+                        try parserBox.displaySwitch.select(number)
                     case .done(let summary):
                         if parserBox.hasMutatingAction {
                             DiagnosticLog.info("Deferring premature `done` until next verification frame")
@@ -335,7 +386,7 @@ public final class AgentSession: ObservableObject {
                         }()
                         let report = AccessibilityInspector.inspectInteractiveElements(
                             mapper: frame.mapper,
-                            focusNormalized: focus
+                            focusNormalized: focus, requireTargetDisplay: workspace != nil
                         )
                         parserBox.setInspectedAXReport(report)
                         DiagnosticLog.info("Executed AX inspect (lines=\(report.components(separatedBy: "\n").count))")
@@ -343,7 +394,7 @@ public final class AgentSession: ObservableObject {
                         if parserBox.terminalStatus == nil {
                             if !parserBox.didArmMonitor {
                                 parserBox.didArmMonitor = true
-                                executor.beginActionBatch(targetDisplayBounds: frame.mapper.cgDisplayBounds)
+                                executor.beginActionBatch(targetDisplayBounds: frame.mapper.cgDisplayBounds, raiseWindow: workspace == nil)
                                 interruptionMonitor.arm()
                             }
                             parserBox.recordExecutedAction(action, fallbackCursor: frame.cursorNormalized)
@@ -351,11 +402,12 @@ public final class AgentSession: ObservableObject {
                             try await executor.execute(
                                 action,
                                 mapper: frame.mapper,
-                                expectedGeneration: expectedGen
+                                expectedGeneration: expectedGen,
+                                verifyKeyboardFocus: workspace != nil
                             )
                             if case .openApp = action {
                                 parserBox.didOpenAppFence = true
-                                if let newDisp = ScreenStream.displayIDOfFrontmostAppWindow() {
+                                if workspace == nil, let newDisp = ScreenStream.displayIDOfFrontmostAppWindow() {
                                     DiagnosticLog.info("openApp activated window on display \(newDisp) -> updating lockedDisplayID")
                                     screenStream.setLockedDisplayID(newDisp)
                                 }
@@ -365,9 +417,9 @@ public final class AgentSession: ObservableObject {
                 }
             }
 
-            executor.beginActionBatch(targetDisplayBounds: frame.mapper.cgDisplayBounds)
+            if workspace == nil { executor.beginActionBatch(targetDisplayBounds: frame.mapper.cgDisplayBounds) }
             defer {
-                executor.endActionBatch()
+                if workspace == nil { executor.endActionBatch() }
             }
 
             do {
@@ -393,13 +445,12 @@ public final class AgentSession: ObservableObject {
                 let trailingActions = parserBox.finish()
                 try await dispatchActions(trailingActions)
             } catch is CancellationError {
-                interruptionMonitor.disarm()
+                if activeRunID == runID { interruptionMonitor.disarm() }
                 return
             } catch ActionExecutorError.staleGeneration {
-                interruptionMonitor.disarm()
+                if activeRunID == runID { interruptionMonitor.disarm() }
                 return
             } catch {
-                interruptionMonitor.disarm()
                 // Ignore URLSession -999 (`URLError.cancelled` / "已取消") when steering or stopping a task!
                 let nsErr = error as NSError
                 if Task.isCancelled
@@ -409,15 +460,23 @@ public final class AgentSession: ObservableObject {
                     DiagnosticLog.info("Step \(step) cancelled cleanly for task switch")
                     return
                 }
+                interruptionMonitor.disarm()
+                if error is WorkspaceError {
+                    executor.hideVirtualCursorOverlay()
+                    status = .interrupted(reason: error.localizedDescription)
+                    return
+                }
                 status = .failed(message: error.localizedDescription)
                 appendLog("❌ Step \(step) 异常: \(error.localizedDescription)")
                 return
             }
 
-            interruptionMonitor.disarm()
             guard !Task.isCancelled, activeRunID == runID else { return }
+            interruptionMonitor.disarm()
 
-            let completedLines = parserBox.completedLines
+            let completedLines = parserBox.displaySwitch.appliedLines(
+                parserBox.completedLines, stopAfterOpen: workspace != nil && parserBox.didOpenAppFence
+            )
             let dslTranscript = completedLines.joined(separator: "\n")
             rollingContext.completeLatestTurn(modelDSL: dslTranscript)
 
@@ -453,7 +512,7 @@ public final class AgentSession: ObservableObject {
                     pendingAXContext = AccessibilityInspector.inspectInteractiveElements(
                         mapper: frame.mapper,
                         focusNormalized: curClick,
-                        maxElements: 28
+                        maxElements: 28, requireTargetDisplay: workspace != nil
                     )
                 }
                 previousClickNormalized = curClick
@@ -467,8 +526,8 @@ public final class AgentSession: ObservableObject {
                 .joined(separator: " → ")
             let telemetry = TurnTelemetry(
                 step: step,
-                frameEncodeMs: frame.encodeDurationMs,
-                frameKilobytes: Double(frame.jpegData.count) / 1024.0,
+                frameEncodeMs: frame.encodeDurationMs + (overview?.encodeDurationMs ?? 0),
+                frameKilobytes: Double(frame.jpegData.count + (overview?.jpegData.count ?? 0)) / 1024.0,
                 ttftMs: parserBox.ttftMs ?? totalMs,
                 firstActionMs: parserBox.firstActionMs ?? totalMs,
                 turnTotalMs: totalMs,
@@ -490,6 +549,15 @@ public final class AgentSession: ObservableObject {
 
             if !compactActions.isEmpty {
                 activeRunExecutedSteps.append("Step\(step): \(compactActions)")
+            }
+
+            if let next = parserBox.displaySwitch.targetIndex, next != activeDisplay {
+                activeDisplay = next
+                previousClickNormalized = nil
+                pendingAXContext = nil
+                lastStepSignature = ""
+                lastFrameByteCount = 0
+                repeatedNoOpStreak = 0
             }
 
             if let terminal = parserBox.terminalStatus {
@@ -514,6 +582,7 @@ public final class AgentSession: ObservableObject {
             try? await Task.sleep(nanoseconds: postBatchSettleMs * 1_000_000)
         }
 
+        guard !Task.isCancelled, activeRunID == runID else { return }
         executor.hideVirtualCursorOverlay()
         activeGoalText = ""
         let limitStatus = AgentRunStatus.completed(summary: "已达到单轮最大步数限制 (\(maxSteps) 步)，可继续输入或说出指令接着执行。")
@@ -563,6 +632,7 @@ public final class AgentSession: ObservableObject {
         guard case .running = status else { return }
         executor.advanceGenerationAndRelease()
         executor.hideVirtualCursorOverlay()
+        activeRunID &+= 1
         activeTask?.cancel()
         activeTask = nil
         activeGoalText = ""
@@ -575,7 +645,7 @@ public final class AgentSession: ObservableObject {
         DiagnosticLog.info(entry)
     }
 
-    nonisolated fileprivate static func ms(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> Double {
+    nonisolated static func ms(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> Double {
         let d = start.duration(to: end)
         return Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1_000_000_000_000_000.0
     }
@@ -592,6 +662,7 @@ private final class StreamingStateBox: @unchecked Sendable {
     private(set) var lastClickedNormalized: (x: Double, y: Double)?
     private(set) var didNavigateContext: Bool = false
     var didArmMonitor: Bool = false
+    var displaySwitch = DisplaySwitch()
     var didOpenAppFence: Bool = false
     var hasMutatingAction: Bool = false
 
@@ -620,7 +691,7 @@ private final class StreamingStateBox: @unchecked Sendable {
             hasMutatingAction = true
         case .scroll:
             didNavigateContext = true
-        case .moveAbsolute, .moveRelative, .inspect, .typeLineFinished, .wait, .done, .ask:
+        case .selectDisplay, .moveAbsolute, .moveRelative, .inspect, .typeLineFinished, .wait, .done, .ask:
             break
         }
     }
