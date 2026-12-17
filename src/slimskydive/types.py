@@ -90,6 +90,7 @@ class EngineEvent:
         "asr.partial",
         "asr.final",
         "frame.captured",
+        "visual.summary",
         "input.accepted",
         "task.started",
         "action.emit",

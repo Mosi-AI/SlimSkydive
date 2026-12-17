@@ -326,6 +326,10 @@ class HistoryStore:
         self._append_line(f"[{format_ts(ts)}] [USER:{source}] {text}")
         self._append_event("user_input", ts=ts, source=source, text=text)
 
+    def log_visual_decision(self, step: int, frame: ScreenFrame, model: str, elapsed_ms: int, raw: str) -> None:
+        self._append_event("visual_decision", step=step, frame_seq=frame.seq, model=model,
+                           elapsed_ms=elapsed_ms, raw=raw)
+
     def log_actions(self, step: int, raw_lines: str, results: list[ActionResult], *, ttft_ms: float | None = None) -> None:
         ttft = f" ttft={ttft_ms:.1f}ms" if ttft_ms is not None else ""
         self._append_line(f"[{format_ts()}] [FAST_ACTION step={step}{ttft}]")

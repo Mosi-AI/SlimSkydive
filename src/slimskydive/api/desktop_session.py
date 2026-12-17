@@ -310,15 +310,16 @@ class _DesktopWireExecutor:
         self._session = session
         self._local_macos = MacOSExecutor(coord_space=session.base_runtime.cfg.agent.coord_space)
 
-    async def run_workflow(self, plan, step):
-        session = self._session
-        if not session.drive_consent or session.mode != "drive":
-            raise RuntimeError("Long tasks require drive mode")
-        from ..actions.workflows import run
-        message = await run(plan, step)
-        session.append_task_note(message)
-        await session.emit("say", text=message)
-        return message
+    def capture_visual_frame(self, seq: int) -> ScreenFrame:
+        cfg = self._session.runtime.cfg.agent
+        if self._session.mode != "drive" or not self._session.drive_consent or cfg.dry_run:
+            raise RuntimeError("Long GUI tasks require drive mode")
+        import Quartz
+        if not Quartz.CGPreflightScreenCaptureAccess():
+            raise RuntimeError("Long GUI tasks require screen recording permission")
+        if self._session.display_id not in (0, Quartz.CGMainDisplayID()):
+            raise RuntimeError("The action target must match the captured main display")
+        return capture_macos_screen(max_edge=cfg.watch_max_edge, jpeg_quality=cfg.jpeg_quality, seq=seq)
 
     async def execute(self, cmd: ActionCommand, frame: ScreenFrame | None) -> ActionResult:
         t0 = time.perf_counter()
@@ -682,8 +683,6 @@ class DesktopSession:
                         self._consecutive_watch_noops += 1
                     else:
                         self._consecutive_watch_noops = 0
-                if verb == "workflow":
-                    self.append_task_note(ev.data["raw"])
                 if verb != "noop":
                     await self.set_label("Working", detail="Action")
             elif ev.type == "reflection.started":
@@ -723,6 +722,9 @@ class DesktopSession:
                 self._step_fast_said = False
                 if dec.get("should_continue") and not dec.get("task_completed"):
                     await self.set_label("Working", detail="Action")
+            elif ev.type == "visual.summary":
+                self.append_task_note(ev.data["text"])
+                await self.emit("say", text=ev.data["text"])
             elif ev.type == "task.completed":
                 status = ev.data.get("status", "completed")
                 if status in ("early_acted", "early_noop"):

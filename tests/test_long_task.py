@@ -5,43 +5,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from slimskydive.actions.board import choose, move, read_tiles, spawned
-from slimskydive.actions.workflow_intent import Workflow, match_workflow
 from slimskydive.agent.runtime import DesktopRuntime
 from slimskydive.api.desktop_session import DesktopSession, MEDIA_HEADER
 from slimskydive.audio.asr import MockASR
 from slimskydive.config import AppConfig
-
-
-@pytest.mark.parametrize("text,plan", [
-    ("谷歌搜索三星,把搜索到的结果 前5个网站保存到vscode 中新建的一个文档", Workflow("export", 5, "三星")),
-    ("谷歌搜索三星。 把前5个网址保存到VS code新文档。", Workflow("export", 5, "三星")),
-    ("打开谷歌浏览器。搜索三星电子。把前五个网页的URL放在。VS Code里面新建的一个文件里。", Workflow("export", 5, "三星电子")),
-    ("搜索Samsung TV，保存前五个链接到VS Code", Workflow("export", 5, "Samsung TV")),
-    ("玩二零四八游戏，连玩十部。", Workflow("2048",10)),
-    ("帮我玩2048连续走十步", Workflow("2048",10)),
-    ("玩2048游戏", None),
-    ("不要玩2048游戏连玩10步", None),
-    ("谷歌搜索三星", None),
-    ("打开2048走11步", None),
-    ("搜索三星把前5个链接保存到VS code再发给朋友", None),
-    ("搜索三星把前5个网站保存到桌面", None),
-])
-def test_intent(text, plan):
-    assert match_workflow(text) == plan
-
-
-def test_board_verification():
-    b = (2,2,2,2)+(0,)*12
-    assert move(b, "left") == (4,4)+(0,)*14
-    assert move(b, "right") == (0,0,4,4)+(0,)*12
-    _, after = choose(b)
-    assert after != b and sum(b) == sum(after)
-    assert not spawned(after, after)
-    assert spawned(after, after[:-1]+(4,))
-    assert not spawned(after, after[:-1]+(8,))
-    assert read_tiles([["tile","tile-2","tile-position-1-1"],["tile","tile-4","tile-position-1-1"],
-                       ["tile","tile-4","tile-position-2-1"]]) == (4,4)+(0,)*14
 
 
 async def session(tmp_path):
@@ -75,13 +42,13 @@ def test_pause_and_flush(tmp_path):
         await feed(s, False)
         assert s._long_parts == ["谷歌搜索三星。"]
         s._start_task.assert_not_awaited()
-        s.runtime.asr.text = "把前五个网址保存到VS Code。"
+        s.runtime.asr.text = "翻到最下面打开第二页，打开第二页的第一个网站。"
         await feed(s, True)
         worker = s._long_worker
         s._toggle_long_task()
         s._toggle_long_task()  # duplicate key during final decode
         await worker
-        s._start_task.assert_awaited_once_with("谷歌搜索三星。 把前五个网址保存到VS Code。",source="long_voice")
+        s._start_task.assert_awaited_once_with("谷歌搜索三星。 翻到最下面打开第二页，打开第二页的第一个网站。",source="long_voice")
         assert not s.media_status()["long_recording"]
         await feed(s, True)
         await feed(s, False)

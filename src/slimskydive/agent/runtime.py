@@ -7,7 +7,6 @@ c) Shared 32K KV-cache memory (immutable system prompt + append-only timestamped
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 import io
 import math
 import time
@@ -86,6 +85,7 @@ class DesktopRuntime:
         self._current_goal: str | None = None
         self._state: str = "idle"
         self._cancel_event = asyncio.Event()
+        self._pause_revision = 0
         self._resume_event = asyncio.Event()
         self._resume_event.set()  # set = running; cleared = soft-paused while user is speaking
         self._last_reflection: ReflectionDecision | None = None
@@ -420,6 +420,7 @@ class DesktopRuntime:
     def set_soft_pause(self, paused: bool) -> None:
         """Pause/resume action dispatch immediately when user starts speaking (barge-in) without losing KV cache."""
         if paused:
+            self._pause_revision += 1
             self._resume_event.clear()
         else:
             self._resume_event.set()
@@ -722,39 +723,78 @@ class DesktopRuntime:
             return 1.0
 
     # ------------------------------------------------------------ core loop
-    async def _run_workflow(self, goal, plan, runner):
-        """Run only a desktop executor's approved plan, with normal task cancellation."""
-        steps = []
+    async def _run_visual_goal(self, goal: str) -> dict[str, Any]:
+        from . import visual
         self._tasks_processed += 1
-
-        @asynccontextmanager
-        async def step(label):
-            await self._resume_event.wait()
-            if self._cancel_event.is_set():
-                raise asyncio.CancelledError
-            if self.cfg.agent.dry_run:
-                raise RuntimeError("Drive mode ended")
-            cmd = ActionCommand("workflow", {}, label)
-            index = len(steps) + 1
-            await self._emit("action.emit", step=index, raw=label, verb=cmd.verb, args={})
-            started = time.monotonic()
-            error = None
-            try:
-                yield
-            except (Exception, asyncio.CancelledError) as exc:
-                error = str(exc) or "stopped"
-                raise
-            finally:
-                result = ActionResult(cmd, ok=error is None, error=error,
-                                      elapsed_ms=(time.monotonic()-started)*1000)
-                steps.append(result.to_dict())
-                self.history.log_actions(index, label, [result])
-                await self._emit("action.result", step=index, **steps[-1])
-
+        steps, turns = [], []
+        previous = last_input = None
+        status, message = "max_steps", "已达到单次任务的步数上限"
+        cfg = self.cfg.agent
+        failures = 0
         try:
             await self._emit("task.started", goal=goal, source="long_voice")
-            message = await runner(plan, step)
-            status = "completed"
+            for step in range(1, cfg.max_steps_per_task + 1):
+                await self._resume_event.wait()
+                if self._cancel_event.is_set():
+                    raise asyncio.CancelledError
+                self._frame_seq += 1
+                revision = self._pause_revision
+                # No cached, placeholder or pre-action screen is valid for this decision.
+                capture = getattr(self.executor, "capture_visual_frame", None) or self._frame_provider
+                if capture is None:
+                    raise RuntimeError("Cannot obtain a fresh desktop screenshot")
+                frame = await asyncio.to_thread(capture, self._frame_seq)
+                if not frame or not frame.jpeg_bytes or frame.seq != self._frame_seq:
+                    raise RuntimeError("No fresh screenshot. Stopping before input.")
+                frame = self.history.save_frame(frame, label=f"vlm_{step}")
+                self._latest_frame = frame
+                self._notify_frame_sync(frame, "visual")
+                detail = visual.click_detail(frame, previous, last_input, cfg.coord_space)
+                request = visual.messages(goal, frame, previous, turns, cfg.coord_space, detail)
+                start = time.monotonic()
+                raw = "".join([d async for d in self.llm.stream_fast_action(request)])
+                ms = round((time.monotonic()-start)*1000)
+                self.history.log_visual_decision(step, frame, self.cfg.llm.model, ms, raw)
+                try:
+                    note, cmd = visual.decode(raw, frame, cfg.coord_space, detail)
+                    if (cmd.verb in {"click", "double_click", "right_click", "scroll"}
+                            and last_input and cmd.raw == last_input.raw and previous
+                            and (detail or frame.jpeg_bytes == previous.jpeg_bytes)):
+                        raise ValueError("Same input on unchanged pixels. Re-locate the target or choose another action.")
+                except ValueError as exc:
+                    failures += 1
+                    if failures >= 3:
+                        raise RuntimeError("No valid single-action decision after three attempts") from exc
+                    turns.append({"rejected": str(exc), "executed": False})
+                    continue
+                if revision != self._pause_revision or not self._resume_event.is_set():
+                    await self._resume_event.wait()
+                    continue  # Re-observe after an interruption, never send a stale decision.
+                if self._cancel_event.is_set():
+                    raise asyncio.CancelledError
+                row = {"step": step, "frame_seq": frame.seq, "model_ms": ms, "note": note, "action": cmd.raw}
+                steps.append(row)
+                if cmd.verb in {"done", "blocked"}:
+                    status = "completed" if cmd.verb == "done" else "blocked"
+                    message = cmd.args["text"]
+                    break
+                await self._emit("action.emit", step=step, raw=cmd.raw, verb=cmd.verb, args=cmd.args)
+                if revision != self._pause_revision or self._cancel_event.is_set():
+                    row["skipped"] = "interrupted"
+                    continue
+                result = await self.executor.execute(cmd, frame)
+                self.history.log_actions(step, raw, [result], ttft_ms=self.llm.last_ttft_ms)
+                await self._emit("action.result", step=step, **result.to_dict())
+                row.update(ok=result.ok, error=result.error, simulated=result.simulated)
+                turns.append({"note": note, "action": cmd.raw, "input": result.error or
+                              ("simulated" if result.simulated else "sent" if result.ok else "failed")})
+                previous, last_input = frame, cmd
+                failures = 0 if result.ok else failures + 1
+                if failures >= 3:
+                    raise RuntimeError(result.error or "Repeated input errors")
+                if cmd.verb != "wait":
+                    await asyncio.sleep(cfg.post_action_settle_ms / 1000)
+            await self._emit("visual.summary", text=message)
         except Exception as exc:
             status, message = "error", str(exc)
             await self._emit("error", message=message, goal=goal, step=len(steps))
@@ -763,7 +803,8 @@ class DesktopRuntime:
             self._current_goal = None
             self.last_action_finished_at = time.monotonic()
         await self._emit("task.completed", status=status, goal=goal, total_steps=len(steps))
-        return {"status": status, "goal": goal, "steps": steps, "message": message}
+        return {"status": status, "goal": goal, "steps": steps, "message": message,
+                "history_file": str(self.history.history_path)}
 
     async def _run_goal(
         self,
@@ -776,11 +817,8 @@ class DesktopRuntime:
         early_partial: bool = False,
         direct: ActionCommand | None = None,
     ) -> dict[str, Any]:
-        if source == "long_voice" and not self.cfg.agent.dry_run and not early_partial and not proactive_watch:
-            from ..actions.workflow_intent import match_workflow
-            runner = getattr(self.executor, "run_workflow", None)
-            if runner and (plan := match_workflow(goal)):
-                return await self._run_workflow(goal, plan, runner)
+        if source == "long_voice":
+            return await self._run_visual_goal(goal)
         # Short utterances often reach final ASR without an intermediate partial.
         # Use the same clear grammar without needing a frame or model request.
         instant_clear = None if proactive_watch or early_partial else match_instant_clear(goal)
