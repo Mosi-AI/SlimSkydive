@@ -1,0 +1,88 @@
+# SlimSkydive configuration
+# Compatible with any OpenAI-style Vision LLM API and ASR endpoint.
+# Every URL, model, and API token below can be set here, via `.env.local`,
+# via `POST /v1/config`, or directly inside the macOS App UI.
+
+[server]
+host = "127.0.0.1"
+port = 8790
+
+[llm]
+base_url = "http://127.0.0.1:8000/v1"
+model = "your-vision-model"
+api_key_env = "SKYDIVE_API_TOKEN"
+timeout_s = 60.0
+action_max_tokens = 768
+deepseek_fast_no_thinking = true  # DMXAPI DeepSeek V4.1 action calls only
+reflect_max_tokens = 6144
+reflect_reasoning_effort = "low"
+
+[context]
+recent_images = 4  # Keep all text, current motion bursts and recalled frames. 0 = full history.
+max_tokens = 131072  # 128K window (auto-clamps to server max_model_len if smaller)
+reserve_output_tokens = 4096
+# The local history stays append-only until rollover. A sliding image window can reduce prefix reuse.
+# Once full (or right after model finishes outputting above 85%), compact older history into a summary,
+# retain recent fast/slow history tail, and immediately warm-prefill the fresh prefix in GPU KV cache.
+evict_high_ratio = 0.90
+rollover_idle_ratio = 0.85
+evict_target_ratio = 0.50
+pin_prefix_tokens = 0
+keep_initial_frame = false
+compact_evicted_summary = true
+prefill_on_rollover = true
+image_token_estimate = 900
+runs_dir = "runs"
+
+[vad]
+# Runs locally on CPU via Silero ONNX (no GPU needed); only detected speech WAV is sent to ASR
+backend = "silero"  # silero | auto | energy
+sample_rate = 16000
+frame_ms = 30
+speech_dbfs = -42.0
+silero_threshold = 0.60
+start_ms = 90
+hangover_ms = 300
+streaming_partial = true
+pre_roll_ms = 160
+partial_min_ms = 850
+partial_interval_ms = 440
+command_silence_ms = 128  # local explicit commands only; other speech keeps 300 ms
+
+[asr]
+local_threads = 2
+# Built-in on-device SenseVoice-Small int8 (`local`, ~20ms streaming, zero API key needed)
+# Switch to `http` (or toggle in App UI) anytime to use a remote OpenAI-compatible ASR API with its own key.
+mode = "local"  # local | http | ws | auto | mock
+endpoint = "https://api.siliconflow.cn/v1/audio/transcriptions"
+model = "FunAudioLLM/SenseVoiceSmall"
+api_key_env = "SKYDIVE_ASR_TOKEN"
+language = ""
+
+[agent]
+max_steps_per_task = 36
+fast_burst_max_steps = 12
+reflect_mode = "always"  # "always" (verify EVERY real user task with slow model) | "smart"
+coord_space = "pixel"
+dry_run = false
+post_action_settle_ms = 180
+auto_capture_screen = true
+# Continuous visual screen-change trigger (audio + vision dual-driven)
+proactive_screen_watch = true
+watch_min_interval_s = 0.6
+watch_min_change_ratio = 0.03
+watch_post_action_cooldown_s = 0.8
+active_stream_min_interval_s = 0.12
+active_stream_min_change_ratio = 0.012
+think_frame_interval_ms = 220
+watch_max_edge = 1280
+jpeg_quality = 60
+# Streaming partial-speech speculative early action (start safe prep before user finishes speaking)
+early_action_on_partial = true
+partial_llm = false  # Show live transcripts and keep local prep. Wait for final speech for remote actions.
+early_action_min_chars = 3
+early_action_max_per_utterance = 5
+# Slow-model memory interval recall & controlled bash tool
+allow_slow_bash = true
+slow_bash_timeout_s = 30.0
+slow_max_tool_rounds = 12

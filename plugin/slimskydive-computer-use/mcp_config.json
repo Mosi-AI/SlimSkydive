@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "slimskydive-computer-use": {
+      "command": "slimskydive-mcp",
+      "args": []
+    }
+  }
+}

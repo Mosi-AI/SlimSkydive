@@ -1,0 +1,19 @@
+[
+ ["launch","打开计算器","Open calculator","open_app","Calculator"],
+ ["launch","打开时钟","Open clock","open_app","Clock"],
+ ["launch","打开谷歌浏览器","Open Google Chrome","open_app","Google Chrome"],
+ ["launch","打开Safari浏览器","Open Safari","open_app","Safari"],
+ ["2048","按上键","Press up","press","up"],
+ ["2048","按左键","Press left","press","left"],
+ ["2048","按下键","Press down","press","down"],
+ ["2048","按右键","Press right","press","right"],
+ ["scroll","向下滚动","Scroll down","scroll","down"],
+ ["scroll","向上滚动","Scroll up","scroll","up"],
+ ["back","网页回退","Go back","hotkey","cmd+["],
+ ["google","谷歌搜索蓝鲸","Search Google for blue whales","search","google"],
+ ["bilibili","在B站搜索小林说","Search Bilibili for pandas","search","bilibili"],
+ ["result","点击第一个搜索结果","Click the first search result","click","first"],
+ ["open","打开第二个搜索结果","Open the second search result","click","second"],
+ ["negative","不要打开计算器","Do not open calculator","none",""],
+ ["compound","打开浏览器然后搜索天气","Open the browser and search for weather","complex","weather"]
+]

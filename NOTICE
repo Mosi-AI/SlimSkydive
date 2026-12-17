@@ -1,0 +1,8 @@
+SlimSkydive
+
+Derived from MiniSkydive (https://github.com/MiG-NJU/MiniSkydive),
+distributed under the Apache License, Version 2.0. See LICENSE.
+The upstream project acknowledges SkyDive as an inspiration.
+
+This distribution modifies the macOS interface and identity, Python runtime,
+speech processing, browser actions, build tools, documentation and tests.
