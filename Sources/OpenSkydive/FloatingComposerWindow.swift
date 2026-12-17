@@ -1246,7 +1246,9 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         panel.makeFirstResponder(nil)
         panel.resignKey()
 
-        lockAndActivateTargetDisplay(preserveExistingLock: isFollowUp)
+        if continuing || session.taskMode == .guide || session.shouldActivateTarget(for: text) {
+            lockAndActivateTargetDisplay(preserveExistingLock: isFollowUp)
+        }
 
         // Re-assert exact saved screen coordinates so macOS display-focus switch never moves the panel!
         panel.setFrame(savedFrame, display: false)

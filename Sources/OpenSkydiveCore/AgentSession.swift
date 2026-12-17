@@ -46,22 +46,20 @@ public final class AgentSession: ObservableObject {
     public let interruptionMonitor: InputInterruptionMonitor
     public let transceiver: GeminiTransceiver
     public lazy var liveSession: GeminiLiveSession = {
-        let ls = GeminiLiveSession()
+        let ls = GeminiLiveSession(pauseInput: { [weak executor] in executor?.setSpeechPaused(true) })
         ls.onLogEvent = { [weak self] msg in
             self?.actionLog.append(msg)
         }
         ls.onVoiceStopRequested = { [weak self] in
-            self?.stop()
+            self?.stopRun(reason: "已语音停止")
         }
         ls.onSpeechStarted = { [weak self] in
+            self?.executor.setSpeechPaused(true)
             self?.transceiver.prewarmConnection()
         }
+        ls.onSpeechFinished = { [weak executor] in executor?.setSpeechPaused(false) }
         ls.onVoiceCommandCommitted = { [weak self] command in
-            guard let self else { return }
-            if self.workspace == nil && self.taskMode == .control {
-                ScreenStream.activateTopWindowOnDisplay(self.screenStream.effectiveTargetDisplayID())
-            }
-            self.startTask(goal: command)
+            self?.startTask(goal: command, fromVoice: true)
         }
         return ls
     }()
@@ -94,6 +92,7 @@ public final class AgentSession: ObservableObject {
     private var activeGoalText: String = ""
     private var activeRunExecutedSteps: [String] = []
     private var guidanceProgress: (goal: String, displayIndex: Int)?
+    private var stepControlTarget: FocusedInputWindow?
 
     public init(
         screenStream: ScreenStream = ScreenStream(),
@@ -130,6 +129,11 @@ public final class AgentSession: ObservableObject {
     }
 
     public func stop() {
+        if liveSession.isActive { liveSession.discardPendingUtterance() }
+        stopRun(reason: "已手动停止")
+    }
+
+    private func stopRun(reason: String) {
         interruptionMonitor.disarm()
         if taskMode == .control { executor.advanceGenerationAndRelease() }
         executor.hideVirtualCursorOverlay()
@@ -142,7 +146,7 @@ public final class AgentSession: ObservableObject {
         guidanceProgress = nil
         switch status {
         case .running, .waitingForGuidanceStep:
-            status = .interrupted(reason: "已手动停止")
+            status = .interrupted(reason: reason)
         default:
             break
         }
@@ -151,6 +155,7 @@ public final class AgentSession: ObservableObject {
     public func setTaskMode(_ mode: AgentTaskMode) {
         guard mode != taskMode else { return }
         stop()
+        stepControlTarget = nil
         taskMode = mode
         status = .idle
     }
@@ -179,6 +184,7 @@ public final class AgentSession: ObservableObject {
         stop()
         workspaceNeedsSelection = false
         workspace = nil
+        stepControlTarget = nil
         conversationHistory.removeAll()
         actionLog.removeAll()
         latestTelemetry = nil
@@ -189,8 +195,21 @@ public final class AgentSession: ObservableObject {
     /// Supports full-duplex Live Steering: if called while an existing task is mid-flight,
     /// snapshots the partial progress into `conversationHistory` before seamlessly steering to the new goal!
     public func startTask(goal: String) {
+        startTask(goal: goal, fromVoice: false)
+    }
+
+    public func shouldActivateTarget(for goal: String) -> Bool {
+        taskMode == .control && stepControlTarget == nil && DirectionalInput.match(goal) == nil &&
+            !GeminiLiveSession.isStopCommand(goal)
+    }
+
+    private func startTask(goal: String, fromVoice: Bool) {
         let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if GeminiLiveSession.isStopCommand(trimmed) {
+            stop()
+            return
+        }
 
         if case .running(let curStep, _) = status, !activeGoalText.isEmpty {
             let doneSoFar = activeRunExecutedSteps.isEmpty
@@ -209,7 +228,10 @@ public final class AgentSession: ObservableObject {
 
         DiagnosticLog.info("AgentSession.startTask(goal: \(trimmed))")
         let initialDisplay = guidanceProgress?.displayIndex ?? 0
-        stop()
+        stopRun(reason: "已切换到新指令")
+        if fromVoice, workspace == nil, shouldActivateTarget(for: trimmed) {
+            ScreenStream.activateTopWindowOnDisplay(screenStream.effectiveTargetDisplayID())
+        }
         activeRunID &+= 1
         let myRunID = activeRunID
         activeGoalText = trimmed
@@ -220,7 +242,7 @@ public final class AgentSession: ObservableObject {
 
         activeTask = Task { [weak self] in
             guard let self else { return }
-            if LocalReflexRouter.match(goal: trimmed) == nil {
+            if DirectionalInput.match(trimmed) == nil, LocalReflexRouter.match(goal: trimmed) == nil {
                 try? await Task.sleep(for: .milliseconds(70))
             }
             guard !Task.isCancelled, self.activeRunID == myRunID else { return }
@@ -270,6 +292,8 @@ public final class AgentSession: ObservableObject {
 
         // Zero-LLM (<5ms) Instant Local Reflex Path for unambiguous single-step gestures ("往下滑", "刷新", "返回", "打开 Chrome")
         let workspace = self.workspace
+        if mode == .control, await handleDirectionalInput(goal: goal, runID: runID) { return }
+        guard !Task.isCancelled, activeRunID == runID else { return }
         if mode == .control, workspace == nil, let reflex = LocalReflexRouter.match(goal: goal) {
             let reflexStart = ContinuousClock.now
             let targetDisp = screenStream.effectiveTargetDisplayID()
@@ -290,7 +314,11 @@ public final class AgentSession: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled, activeRunID == runID else { return }
-                status = .failed(message: error.localizedDescription)
+                if (error as? ActionExecutorError) == .speechInterruptedInput {
+                    status = .interrupted(reason: error.localizedDescription)
+                } else {
+                    status = .failed(message: error.localizedDescription)
+                }
                 return
             }
             guard !Task.isCancelled, activeRunID == runID else { return }
@@ -466,6 +494,7 @@ public final class AgentSession: ObservableObject {
                         DiagnosticLog.info("Executed AX inspect (lines=\(report.components(separatedBy: "\n").count))")
                     default:
                         if parserBox.terminalStatus == nil {
+                            try await executor.waitForSpeechPause(expectedGeneration: expectedGen)
                             if !parserBox.didArmMonitor {
                                 parserBox.didArmMonitor = true
                                 executor.beginActionBatch(targetDisplayBounds: frame.mapper.cgDisplayBounds, raiseWindow: workspace == nil)
@@ -535,7 +564,7 @@ public final class AgentSession: ObservableObject {
                 }
                 interruptionMonitor.disarm()
                 clearAnnotations()
-                if error is WorkspaceError {
+                if error is WorkspaceError || (error as? ActionExecutorError) == .speechInterruptedInput {
                     executor.hideVirtualCursorOverlay()
                     status = .interrupted(reason: error.localizedDescription)
                     return
@@ -694,6 +723,79 @@ public final class AgentSession: ObservableObject {
         status = limitStatus
     }
 
+    private func handleDirectionalInput(goal: String, runID: UInt64) async -> Bool {
+        func finish(_ result: AgentRunStatus) {
+            activeGoalText = ""
+            recordConversationTurn(goal: goal, terminalStatus: result)
+            status = result
+        }
+
+        guard let input = DirectionalInput.match(goal) else {
+            guard stepControlTarget != nil else { return false }
+            finish(.waitingConfirmation(question: "逐步操控中。请说一个方向，或说「退出逐步操控」再执行其他任务。"))
+            return true
+        }
+
+        if input == .endStepControl || input == .resumeAutomaticPlay {
+            stepControlTarget = nil
+            if input == .resumeAutomaticPlay { return false }
+            finish(.completed(summary: "已退出逐步操控。"))
+            return true
+        }
+
+        let generation = executor.generation
+        do {
+            try await executor.waitForSpeechPause(expectedGeneration: generation)
+            guard !Task.isCancelled, activeRunID == runID else { return true }
+            try workspace?.validate()
+            guard let focused = AccessibilityInspector.focusedInputWindow(),
+                  workspace == nil || workspaceDisplayIDs.contains(focused.displayID) else {
+                finish(.waitingConfirmation(question: "请先聚焦工作区内要操作的窗口，再说一次指令。"))
+                return true
+            }
+            switch input {
+            case .startStepControl:
+                guard !focused.isEditingText else {
+                    finish(.waitingConfirmation(question: "请先把焦点移到游戏或应用的操作区域，再说「听我指挥」。"))
+                    return true
+                }
+                stepControlTarget = focused
+                finish(.completed(summary: "已锁定当前窗口。每次说一个方向，我只按一次方向键。"))
+            case .contextual(let direction):
+                if let target = stepControlTarget {
+                    guard target.matches(focused), target.title == focused.title else {
+                        finish(.waitingConfirmation(question: "当前焦点已离开逐步操控的窗口。请切回原窗口，或重新说「听我指挥」。"))
+                        return true
+                    }
+                } else if !focused.title.localizedCaseInsensitiveContains("2048") {
+                    finish(.waitingConfirmation(question: "你是想按「\(direction.chineseName)」方向键，还是向\(direction.chineseName)滚动页面？"))
+                    return true
+                }
+                try await executor.performSingleDirection(input, target: focused, expectedGeneration: generation)
+                guard !Task.isCancelled, activeRunID == runID else { return true }
+                finish(.completed(summary: "已按一次\(direction.chineseName)方向键。"))
+            case .key(let direction):
+                if let target = stepControlTarget, !target.matches(focused) || target.title != focused.title {
+                    finish(.waitingConfirmation(question: "请先把焦点切回逐步操控的窗口。"))
+                    return true
+                }
+                try await executor.performSingleDirection(input, target: focused, expectedGeneration: generation)
+                guard !Task.isCancelled, activeRunID == runID else { return true }
+                finish(.completed(summary: "已按一次\(direction.chineseName)方向键。"))
+            case .scroll(let direction):
+                try await executor.performSingleDirection(input, target: focused, expectedGeneration: generation)
+                guard !Task.isCancelled, activeRunID == runID else { return true }
+                finish(.completed(summary: "已向\(direction.chineseName)滚动。"))
+            case .endStepControl, .resumeAutomaticPlay:
+                break
+            }
+        } catch {
+            guard !Task.isCancelled, activeRunID == runID else { return true }
+            finish(.interrupted(reason: error.localizedDescription))
+        }
+        return true
+    }
+
     private func recordConversationTurn(goal: String, terminalStatus: AgentRunStatus) {
         let outcome: String
         switch terminalStatus {
@@ -741,7 +843,11 @@ public final class AgentSession: ObservableObject {
             status = .interrupted(reason: reason.description)
             appendLog("🛑 \(reason.description)")
         default:
-            clearAnnotations()
+            if reason == .emergencyStopShortcut {
+                stop()
+            } else {
+                clearAnnotations()
+            }
         }
     }
 

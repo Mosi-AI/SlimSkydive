@@ -36,7 +36,7 @@ public enum LocalReflexRouter {
 
         // 1. Instant Scrolling Reflexes
         let scrollDownPhrases: Set<String> = [
-            "往下滑", "往下滚", "向下滑", "向下滚", "下滑", "往下拉", "往下", "往下了", "了往下了",
+            "往下滑", "往下滚", "向下滑", "向下滚", "下滑", "往下拉",
             "往下滑一点", "往下滚一点", "再往下滑", "继续往下滑", "下一页", "scrolldown", "scroll down"
         ]
         if scrollDownPhrases.contains(normalized) {
@@ -51,7 +51,7 @@ public enum LocalReflexRouter {
         }
 
         let scrollUpPhrases: Set<String> = [
-            "往上滑", "往上滚", "向上滑", "向上滚", "上滑", "往上拉", "往上",
+            "往上滑", "往上滚", "向上滑", "向上滚", "上滑", "往上拉",
             "往上滑一点", "往上滚一点", "再往上滑", "上一页", "scrollup", "scroll up"
         ]
         if scrollUpPhrases.contains(normalized) {
