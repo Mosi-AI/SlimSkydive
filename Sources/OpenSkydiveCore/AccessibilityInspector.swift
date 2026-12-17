@@ -15,6 +15,20 @@ public struct InspectedUIElement: Sendable, Equatable {
 /// On-demand macOS Accessibility (`AXUIElement`) inspector & window geometry helper.
 /// Modeled after Skydive's on-demand `inspect` primitive: zero overhead during normal turns,
 /// exact sub-pixel UI element coordinates (`0..1000` normalized) when dense links/buttons appear.
+/// AX elements are system handles and can be checked from the input executor.
+struct FocusedInputWindow: @unchecked Sendable {
+    let pid: pid_t
+    let window: AXUIElement
+    let title: String
+    let bounds: CGRect
+    let displayID: CGDirectDisplayID
+    let isEditingText: Bool
+
+    func matches(_ other: Self) -> Bool {
+        pid == other.pid && CFEqual(window, other.window)
+    }
+}
+
 public enum AccessibilityInspector {
 
     /// Finds the primary normal (`layer == 0`) external application window on `displayBounds`.
@@ -102,6 +116,24 @@ public enum AccessibilityInspector {
         guard let window = elementAttr(app, kAXFocusedWindowAttribute as CFString),
               let frame = frameOf(window) else { return false }
         return bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    static func focusedInputWindow() -> FocusedInputWindow? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        guard let window = elementAttr(app, kAXFocusedWindowAttribute as CFString),
+              let bounds = frameOf(window), !bounds.isEmpty else { return nil }
+        var count: UInt32 = 0
+        var displayID: CGDirectDisplayID = 0
+        guard CGGetDisplaysWithPoint(CGPoint(x: bounds.midX, y: bounds.midY), 1, &displayID, &count) == .success,
+              count == 1 else { return nil }
+        let role = elementAttr(app, kAXFocusedUIElementAttribute as CFString)
+            .flatMap { stringAttr($0, kAXRoleAttribute as CFString) }
+        return FocusedInputWindow(pid: pid, window: window, title: stringAttr(window, kAXTitleAttribute as CFString) ?? "",
+                                  bounds: bounds, displayID: displayID,
+                                  isEditingText: ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role ?? ""))
     }
 
     /// Returns a compact 1-line summary of the active window's normalized `0..1000` bounding box on `mapper.cgDisplayBounds`,

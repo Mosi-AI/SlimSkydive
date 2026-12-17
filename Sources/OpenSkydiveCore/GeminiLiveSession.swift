@@ -33,9 +33,12 @@ public final class GeminiLiveSession: ObservableObject {
     private var senderTask: Task<Void, Never>?
     private var receiverTask: Task<Void, Never>?
     private var commitDebounceTask: Task<Void, Never>?
-    private var pendingUtteranceBuffer: String = ""
+    private var silenceTask: Task<Void, Never>?
+    private var utterance = VoiceUtterance()
+    private var localSpeechActive = false
 
     var onSpeechStarted: (() -> Void)?
+    var onSpeechFinished: (() -> Void)?
     /// Fired when a complete spoken user command is recognized and ready for silent multi-step execution.
     public var onVoiceCommandCommitted: ((String) -> Void)?
     /// Fired when the user speaks an immediate stop phrase (e.g., "停", "停止", "停下", "别点了").
@@ -43,6 +46,18 @@ public final class GeminiLiveSession: ObservableObject {
     public var onLogEvent: ((String) -> Void)?
 
     public init() {
+        configureMicrophone(pauseInput: nil)
+    }
+
+    init(pauseInput: @escaping @Sendable () -> Void) {
+        configureMicrophone(pauseInput: pauseInput)
+    }
+
+    private func configureMicrophone(pauseInput: (@Sendable () -> Void)?) {
+        audioEngine.onSpeechActivityChanged = { [weak self] active in
+            if active { pauseInput?() }
+            Task { @MainActor [weak self] in self?.handleLocalSpeechActivity(active) }
+        }
         self.audioEngine.onMicLevel = { [weak self] level in
             Task { @MainActor [weak self] in
                 self?.micLevel = level
@@ -90,6 +105,9 @@ public final class GeminiLiveSession: ObservableObject {
         audioEngine.isMuted = isMicMuted
         if isMicMuted {
             micLevel = 0
+            localSpeechActive = false
+            discardPendingUtterance()
+            onSpeechFinished?()
         }
     }
 
@@ -124,7 +142,6 @@ public final class GeminiLiveSession: ObservableObject {
 
         state = .connecting
         liveUserTranscript = ""
-        pendingUtteranceBuffer = ""
 
         let normalizedModel = model.hasPrefix("models/") ? model : "models/\(model)"
         DiagnosticLog.info("Silent VoiceCommandListener connecting -> \(wsURL.host ?? "googleapis") (model=\(normalizedModel))")
@@ -167,8 +184,12 @@ public final class GeminiLiveSession: ObservableObject {
     public func stop() {
         commitDebounceTask?.cancel()
         commitDebounceTask = nil
-        pendingUtteranceBuffer = ""
+        silenceTask?.cancel()
+        silenceTask = nil
+        utterance.reset()
+        localSpeechActive = false
         audioEngine.stop()
+        onSpeechFinished?()
 
         receiverTask?.cancel()
         receiverTask = nil
@@ -242,6 +263,7 @@ public final class GeminiLiveSession: ObservableObject {
         do {
             while !Task.isCancelled {
                 let message = try await ws.receive()
+                guard !Task.isCancelled, webSocketTask === ws else { return }
                 let data: Data = {
                     switch message {
                     case .string(let s): return Data(s.utf8)
@@ -278,7 +300,7 @@ public final class GeminiLiveSession: ObservableObject {
             return
         }
 
-        guard let sc = root["serverContent"] as? [String: Any] else {
+        guard !isMicMuted, let sc = root["serverContent"] as? [String: Any] else {
             return
         }
 
@@ -288,29 +310,35 @@ public final class GeminiLiveSession: ObservableObject {
             // Immediately drop foreign-script hallucination chunks (Japanese/Korean/Vietnamese from music crosstalk)
             if Self.containsDisallowedForeignScript(userPiece) {
                 DiagnosticLog.info("Dropping foreign-script ASR hallucination chunk: '\(userPiece)'")
-                return
+            } else {
+                let isFirstPiece = utterance.text.isEmpty
+                if utterance.append(userPiece) {
+                    if isFirstPiece { onSpeechStarted?() }
+                    let preview = Self.normalizeChineseSpacing(utterance.text)
+                    liveUserTranscript = preview
+                    scheduleUtteranceCommit(afterMs: Self.commitDelayMs(preview))
+                }
             }
-            if pendingUtteranceBuffer.isEmpty { onSpeechStarted?() }
-            pendingUtteranceBuffer += userPiece
-            let preview = Self.normalizeChineseSpacing(pendingUtteranceBuffer)
-            liveUserTranscript = preview
-            DiagnosticLog.info("VoiceCommand heard chunk: '\(userPiece)' -> buffer='\(preview)'")
-
-            scheduleUtteranceCommit(afterMs: Self.commitDelayMs(preview))
         }
 
         // Only force-commit on `turnComplete` if the buffer doesn't look like a dangling half-sentence prefix!
-        if (sc["turnComplete"] as? Bool) == true, !pendingUtteranceBuffer.isEmpty {
-            let preview = Self.normalizeChineseSpacing(pendingUtteranceBuffer)
-            if !Self.looksLikeIncompletePrefix(preview) {
-                commitPendingUtteranceNow()
+        if (sc["turnComplete"] as? Bool) == true {
+            let preview = Self.normalizeChineseSpacing(utterance.text)
+            if !preview.isEmpty, Self.looksLikeIncompletePrefix(preview) {
+                return
+            }
+            commitPendingUtteranceNow()
+            if !localSpeechActive {
+                utterance.reset()
+                finishSpeech()
             }
         }
     }
 
     static func commitDelayMs(_ preview: String) -> UInt64 {
-        if isStopCommand(preview) { return 120 }
+        if isStopCommand(preview) { return 60 }
         if looksLikeIncompletePrefix(preview) { return 1650 }
+        if DirectionalInput.match(preview) != nil { return 140 }
         if let last = preview.last, "。！？!?".contains(last) { return 320 }
         if LocalReflexRouter.match(goal: preview) != nil { return 550 }
         return 900
@@ -321,6 +349,7 @@ public final class GeminiLiveSession: ObservableObject {
         commitDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: afterMs * 1_000_000)
             guard let self, !Task.isCancelled else { return }
+            guard !self.localSpeechActive else { return }
             self.commitPendingUtteranceNow()
         }
     }
@@ -329,9 +358,8 @@ public final class GeminiLiveSession: ObservableObject {
         commitDebounceTask?.cancel()
         commitDebounceTask = nil
 
-        let raw = pendingUtteranceBuffer
-        pendingUtteranceBuffer = ""
-        let cleaned = Self.normalizeChineseSpacing(raw)
+        let cleaned = Self.normalizeChineseSpacing(utterance.consume())
+        defer { if !localSpeechActive { finishSpeech() } }
         guard !cleaned.isEmpty else { return }
 
         // Check for quick voice emergency stop commands ("停", "停止", "停一下", "别点了")
@@ -351,6 +379,45 @@ public final class GeminiLiveSession: ObservableObject {
         liveUserTranscript = cleaned
         log("🗣️ 语音下达指令: \(cleaned)")
         onVoiceCommandCommitted?(cleaned)
+    }
+
+    private func handleLocalSpeechActivity(_ active: Bool) {
+        guard state == .listening, !isMicMuted else {
+            onSpeechFinished?()
+            return
+        }
+        localSpeechActive = active
+        silenceTask?.cancel()
+        if active {
+            utterance.speechStarted()
+            if utterance.text.isEmpty { onSpeechStarted?() }
+            return
+        }
+        if utterance.consumed {
+            finishSpeech()
+        } else if !utterance.text.isEmpty {
+            scheduleUtteranceCommit(afterMs: Self.commitDelayMs(Self.normalizeChineseSpacing(utterance.text)))
+        } else {
+            // Release a pause caused by noise even if the recognizer returns no transcription.
+            silenceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard let self, !Task.isCancelled, !self.localSpeechActive,
+                      self.utterance.text.isEmpty else { return }
+                self.finishSpeech()
+            }
+        }
+    }
+
+    private func finishSpeech() {
+        silenceTask?.cancel()
+        silenceTask = nil
+        onSpeechFinished?()
+    }
+
+    func discardPendingUtterance() {
+        commitDebounceTask?.cancel()
+        commitDebounceTask = nil
+        _ = utterance.consume()
     }
 
     /// Removes artificial spaces inserted between CJK characters by streaming ASR (e.g. "打 开 QQ 音 乐" -> "打开 QQ 音乐")
@@ -400,7 +467,7 @@ public final class GeminiLiveSession: ObservableObject {
     }
 
     private static func isShortCommand(_ text: String) -> Bool {
-        ["向上", "向下", "向左", "向右"].contains(text) || LocalReflexRouter.match(goal: text) != nil
+        DirectionalInput.match(text) != nil || LocalReflexRouter.match(goal: text) != nil
     }
 
     static func looksLikeIncompletePrefix(_ text: String) -> Bool {
@@ -419,16 +486,17 @@ public final class GeminiLiveSession: ObservableObject {
     }
 
     static func isStopCommand(_ text: String) -> Bool {
-        let stripped = text
+        let normalized = normalizeChineseSpacing(text)
             .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines))
-            .replacingOccurrences(of: "。", with: "")
-            .replacingOccurrences(of: "！", with: "")
-            .replacingOccurrences(of: "，", with: "")
             .lowercased()
+        let firstClause = normalized.split(whereSeparator: { "，。；！,.!;".contains($0) }).first
+            .map { $0.trimmingCharacters(in: .whitespaces) }
         let stopPhrases: Set<String> = [
-            "停", "停止", "停下", "停一下", "先停下", "别动", "别点了", "暂停", "stop", "cancel"
+            "停", "停止", "停下", "停一下", "停止一下", "停一停", "先停下", "先停一下", "先停", "停下吧", "停止操作",
+            "停止执行", "停止当前任务", "别动", "别动了", "别点了", "别按了", "不要再动了", "暂停",
+            "stop", "stop now", "cancel"
         ]
-        return stopPhrases.contains(stripped)
+        return stopPhrases.contains(normalized) || firstClause.map(stopPhrases.contains) == true
     }
 
     static func isMeaningfulVoiceCommand(_ text: String) -> Bool {
@@ -445,6 +513,7 @@ public final class GeminiLiveSession: ObservableObject {
         if noiseFillers.contains(stripped.lowercased()) {
             return false
         }
+        if DirectionalInput.match(text) != nil { return true }
 
         let hanCount = stripped.unicodeScalars.filter(isCJKScalar).count
         if hanCount == 0 {

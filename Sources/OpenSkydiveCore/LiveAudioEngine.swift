@@ -36,18 +36,29 @@ public final class LiveAudioEngine: @unchecked Sendable {
     private var deviceConnectObserver: NSObjectProtocol?
     private var ambientNoiseFloor: Float = 0.0035
     private var speechHangoverFramesRemaining: Int = 0
+    private var speechActive = false
     private var didLogFirstSpeechFrame: Bool = false
 
     /// Invoked on audio tap queue with 16kHz Int16 mono little-endian PCM data chunks (~64ms).
     public var onMicPCMChunk: (@Sendable (Data) -> Void)?
     /// Invoked with normalized RMS mic level (`0.0 ... 1.0`) for UI voice activity feedback.
     public var onMicLevel: (@Sendable (Float) -> Void)?
+    /// Reports transitions at the local noise gate, before audio is sent to the recognizer.
+    var onSpeechActivityChanged: (@Sendable (Bool) -> Void)?
     /// Invoked whenever microphone availability changes (e.g., AirPods / USB mic plugged in during session).
     public var onMicAvailabilityChanged: (@Sendable (Bool, String?) -> Void)?
 
     public var isMuted: Bool {
         get { lock.withLock { _isMuted } }
-        set { lock.withLock { _isMuted = newValue } }
+        set {
+            lock.withLock {
+                _isMuted = newValue
+                if newValue {
+                    speechActive = false
+                    speechHangoverFramesRemaining = 0
+                }
+            }
+        }
     }
     private var _isMuted: Bool = false
 
@@ -202,6 +213,8 @@ public final class LiveAudioEngine: @unchecked Sendable {
             pcmAccumulator.removeAll()
             micCaptureActive = false
             running = false
+            speechActive = false
+            speechHangoverFramesRemaining = 0
             return (ce, ob)
         }
         if let obs {
@@ -248,6 +261,7 @@ public final class LiveAudioEngine: @unchecked Sendable {
         // Sends pure digital 0x0000 silence during idle mic hiss so Gemini Live's server-side VAD
         // detects end-of-speech in ~550ms instead of waiting 15s or false-barge-in cancelling its own voice!
         let shouldPassSpeech: Bool = lock.withLock {
+            guard running, !_isMuted else { return false }
             if rawRMS < ambientNoiseFloor {
                 ambientNoiseFloor = ambientNoiseFloor * 0.96 + rawRMS * 0.04
             } else if rawRMS < ambientNoiseFloor * 1.4 {
@@ -257,15 +271,22 @@ public final class LiveAudioEngine: @unchecked Sendable {
 
             let threshold: Float = max(0.0135, ambientNoiseFloor * 2.8)
 
+            let active: Bool
             if rawRMS >= threshold {
                 // Keep gate open for ~240ms (5 tap buffers) after last syllable
                 speechHangoverFramesRemaining = 5
-                return true
+                active = true
             } else if speechHangoverFramesRemaining > 0 {
                 speechHangoverFramesRemaining -= 1
-                return true
+                active = true
+            } else {
+                active = false
             }
-            return false
+            if active != speechActive {
+                speechActive = active
+                onSpeechActivityChanged?(active)
+            }
+            return active
         }
 
         onMicLevel?(shouldPassSpeech ? min(1.0, rawRMS * 12.0) : 0.0)

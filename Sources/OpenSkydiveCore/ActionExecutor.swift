@@ -8,9 +8,10 @@ import Foundation
 /// can distinguish OpenSkydive's own actions from real physical human mouse/keyboard input.
 public let kOpenSkydiveSyntheticMagic: Int64 = 0x534B_5944 // "SKYD"
 
-public enum ActionExecutorError: LocalizedError {
+public enum ActionExecutorError: LocalizedError, Equatable {
     case accessibilityPermissionDenied
     case staleGeneration
+    case speechInterruptedInput
     case unknownKey(String)
     case invalidScrollOffset
     case eventCreationFailed
@@ -22,6 +23,8 @@ public enum ActionExecutorError: LocalizedError {
             return "缺少辅助功能权限（Accessibility），请在 系统设置 -> 隐私与安全性 -> 辅助功能 中授权。"
         case .staleGeneration:
             return "指令所属帧代际已过期（已被用户打断或取消）。"
+        case .speechInterruptedInput:
+            return "检测到用户说话，已中断当前动作。"
         case .unknownKey(let k):
             return "未识别的按键名称: \(k)"
         case .activationFailed(let name):
@@ -39,12 +42,15 @@ public enum ActionExecutorError: LocalizedError {
 public final class ActionExecutor: @unchecked Sendable {
     private let lock = NSLock()
     private var currentGeneration: UInt64 = 1
+    private var speechPaused = false
+    private var heldModifiers: Set<CGKeyCode> = []
     /// Independent AI virtual pointer coordinates (in global Quartz CG display space).
     /// Separate from the human's physical mouse cursor so AI never steals or parks the user's mouse!
     private var virtualPointer: CGPoint?
     private var activeBatchDepth: Int = 0
     private var batchSavedHumanMouse: CGPoint?
     private var batchDidBorrowPhysicalMouse: Bool = false
+    private let eventSink: @Sendable (CGEvent) -> Void
 
     /// Per-character key-down/up delay in nanoseconds (0.4 ms, matching Skydive's sub-ms typing speed).
     public var keystrokeDelayNanoseconds: UInt64 = 400_000
@@ -55,7 +61,12 @@ public final class ActionExecutor: @unchecked Sendable {
     /// Queries the human's authentic physical cursor position & button press state from `InputInterruptionMonitor`.
     public var humanMouseStateProvider: (@Sendable () -> (location: CGPoint?, isButtonDown: Bool))?
 
-    public init() {
+    public convenience init() {
+        self.init(eventSink: { $0.post(tap: .cghidEventTap) })
+    }
+
+    init(eventSink: @escaping @Sendable (CGEvent) -> Void) {
+        self.eventSink = eventSink
         // CRITICAL: Disable macOS's default 250ms hardware mouse freeze after `CGWarpMouseCursorPosition`!
         // Setting localEventsSuppressionInterval = 0.0 ensures our 4ms micro-borrow + restore is 100% imperceptible
         // even while the user is actively moving their own physical mouse in circles!
@@ -126,18 +137,37 @@ public final class ActionExecutor: @unchecked Sendable {
         return currentGeneration
     }
 
+    func setSpeechPaused(_ paused: Bool) {
+        lock.withLock { speechPaused = paused }
+    }
+
+    func waitForSpeechPause(expectedGeneration: UInt64) async throws {
+        while true {
+            try Task.checkCancellation()
+            let paused = try lock.withLock {
+                guard currentGeneration == expectedGeneration else { throw ActionExecutorError.staleGeneration }
+                return speechPaused
+            }
+            if !paused { return }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+    }
+
     /// Bumps the generation fence so any queued/streaming actions from the previous frame immediately abort,
     /// and posts clean modifier-up events so no modifier stays stuck.
     @discardableResult
     public func advanceGenerationAndRelease() -> UInt64 {
-        let nextGen: UInt64 = {
-            lock.lock()
-            defer { lock.unlock() }
+        lock.withLock {
             currentGeneration &+= 1
+            for code in heldModifiers {
+                if let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) {
+                    up.flags = []
+                    stampAndPost(up)
+                }
+            }
+            heldModifiers.removeAll()
             return currentGeneration
-        }()
-        releaseModifiers()
-        return nextGen
+        }
     }
 
     /// Executes a single DSLAction if `expectedGeneration` still matches the active generation.
@@ -147,7 +177,7 @@ public final class ActionExecutor: @unchecked Sendable {
         expectedGeneration: UInt64,
         verifyKeyboardFocus: Bool = false
     ) async throws {
-        try checkGeneration(expectedGeneration)
+        try await waitForSpeechPause(expectedGeneration: expectedGeneration)
 
         switch action {
         case .moveAbsolute(let nx, let ny):
@@ -227,17 +257,17 @@ public final class ActionExecutor: @unchecked Sendable {
                 throw ActionExecutorError.unknownKey(keyName)
             }
             try checkGeneration(expectedGeneration)
-            try postKeyPress(keyCode: code, flags: [])
+            try postKeyPress(keyCode: code, flags: [], expectedGeneration: expectedGeneration)
 
         case .hotkey(let parts):
             try prepareKeyboard(in: mapper.cgDisplayBounds, verify: verifyKeyboardFocus)
             onVirtualCursorEvent?(.badge(text: "AI · \(parts.joined(separator: "+").uppercased())"))
             try checkGeneration(expectedGeneration)
-            try performHotkey(parts)
+            try performHotkey(parts, expectedGeneration: expectedGeneration)
 
         case .openApp(let appName):
             onVirtualCursorEvent?(.badge(text: "AI · 打开 \(appName)"))
-            try await launchAndActivateApplication(named: appName)
+            try await launchAndActivateApplication(named: appName, expectedGeneration: expectedGeneration)
 
         case .wait(let ms):
             // Clamp artificial waits so model overly-conservative sleeps don't make UI sluggish
@@ -253,6 +283,33 @@ public final class ActionExecutor: @unchecked Sendable {
 
     // MARK: - Low-level CGEvent primitives
 
+    func performSingleDirection(_ input: DirectionalInput, target: FocusedInputWindow,
+                                expectedGeneration: UInt64) async throws {
+        try await waitForSpeechPause(expectedGeneration: expectedGeneration)
+        guard let focused = AccessibilityInspector.focusedInputWindow(),
+              target.matches(focused), focused.displayID == target.displayID, focused.title == target.title else {
+            throw WorkspaceError.focus
+        }
+        switch input {
+        case .key(let direction), .contextual(let direction):
+            guard input != .contextual(direction) || !focused.isEditingText else { throw WorkspaceError.focus }
+            guard let code = Self.virtualKeyCode(for: direction.rawValue) else {
+                throw ActionExecutorError.unknownKey(direction.rawValue)
+            }
+            try postKeyPress(keyCode: code, flags: [], expectedGeneration: expectedGeneration)
+            onVirtualCursorEvent?(.badge(text: "AI · \(direction.rawValue.uppercased())"))
+        case .scroll(let direction):
+            let area = focused.bounds.intersection(CGDisplayBounds(focused.displayID))
+            guard !area.isEmpty else { throw WorkspaceError.focus }
+            let center = CGPoint(x: area.midX, y: area.midY)
+            let delta = direction.scrollDelta
+            try await performNonHijackingScroll(dy: Int32(delta.dy), dx: Int32(delta.dx), at: center,
+                                                expectedGeneration: expectedGeneration)
+        default:
+            break
+        }
+    }
+
     private func checkGeneration(_ expected: UInt64) throws {
         if generation != expected {
             throw ActionExecutorError.staleGeneration
@@ -267,7 +324,19 @@ public final class ActionExecutor: @unchecked Sendable {
 
     private func stampAndPost(_ event: CGEvent) {
         event.setIntegerValueField(.eventSourceUserData, value: kOpenSkydiveSyntheticMagic)
-        event.post(tap: .cghidEventTap)
+        eventSink(event)
+    }
+
+    private func postInput(_ event: CGEvent, expectedGeneration: UInt64, at point: CGPoint? = nil,
+                           holding modifier: CGKeyCode? = nil) throws {
+        try lock.withLock {
+            try Task.checkCancellation()
+            guard currentGeneration == expectedGeneration else { throw ActionExecutorError.staleGeneration }
+            guard !speechPaused else { throw ActionExecutorError.speechInterruptedInput }
+            if let point { CGWarpMouseCursorPosition(point) }
+            if let modifier { heldModifiers.insert(modifier) }
+            stampAndPost(event)
+        }
     }
 
     private func writeVirtualPointer(_ pt: CGPoint) {
@@ -365,8 +434,7 @@ public final class ActionExecutor: @unchecked Sendable {
 
         if let hover = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
             hover.flags = []
-            CGWarpMouseCursorPosition(point)
-            stampAndPost(hover)
+            try postInput(hover, expectedGeneration: expectedGeneration, at: point)
             usleep(10_000)
         }
 
@@ -380,8 +448,7 @@ public final class ActionExecutor: @unchecked Sendable {
             up.flags = []
             down.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
             up.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
-            CGWarpMouseCursorPosition(point)
-            stampAndPost(down)
+            try postInput(down, expectedGeneration: expectedGeneration, at: point)
             usleep(8_000)
             stampAndPost(up)
             if clickIndex < count {
@@ -403,21 +470,22 @@ public final class ActionExecutor: @unchecked Sendable {
         let savedHumanPos = currentHumanMousePosition()
         var lastPoint = start
         defer {
-            up.flags = []
-            up.location = lastPoint
-            stampAndPost(up)
             if let restorePt = resolveHumanRestorePoint(fallback: savedHumanPos) {
                 CGWarpMouseCursorPosition(restorePt)
             }
         }
 
-        CGWarpMouseCursorPosition(start)
         if let hover = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left) {
             hover.flags = []
-            stampAndPost(hover)
+            try postInput(hover, expectedGeneration: expectedGeneration, at: start)
         }
         down.flags = []
-        stampAndPost(down)
+        try postInput(down, expectedGeneration: expectedGeneration, at: start)
+        defer {
+            up.flags = []
+            up.location = lastPoint
+            stampAndPost(up)
+        }
 
         let steps = 6
         for i in 1...steps {
@@ -430,8 +498,7 @@ public final class ActionExecutor: @unchecked Sendable {
             onVirtualCursorEvent?(.move(cgPoint: pt, label: "AI · 拖拽"))
             if let drag = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: pt, mouseButton: .left) {
                 drag.flags = []
-                CGWarpMouseCursorPosition(pt)
-                stampAndPost(drag)
+                try postInput(drag, expectedGeneration: expectedGeneration, at: pt)
                 lastPoint = pt
                 writeVirtualPointer(pt)
             }
@@ -483,8 +550,7 @@ public final class ActionExecutor: @unchecked Sendable {
             // Micro-borrow for <0.4ms to post the scroll impulse at `targetPoint`, then immediately restore physical cursor
             // before sleeping between ticks — so the user's real mouse stays freely usable even mid-scroll!
             let savedHumanPos = currentHumanMousePosition()
-            CGWarpMouseCursorPosition(targetPoint)
-            stampAndPost(scroll)
+            try postInput(scroll, expectedGeneration: expectedGeneration, at: targetPoint)
             if let restorePt = resolveHumanRestorePoint(fallback: savedHumanPos) {
                 CGWarpMouseCursorPosition(restorePt)
             }
@@ -516,7 +582,7 @@ public final class ActionExecutor: @unchecked Sendable {
             up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
             try checkGeneration(expectedGeneration)
             do {
-                stampAndPost(down)
+                try postInput(down, expectedGeneration: expectedGeneration)
                 defer { stampAndPost(up) }
                 if keystrokeDelayNanoseconds > 0 {
                     try await Task.sleep(nanoseconds: keystrokeDelayNanoseconds)
@@ -528,7 +594,7 @@ public final class ActionExecutor: @unchecked Sendable {
         }
     }
 
-    private func performHotkey(_ parts: [String]) throws {
+    private func performHotkey(_ parts: [String], expectedGeneration: UInt64) throws {
         var flags: CGEventFlags = []
         var modKeyCodes: [CGKeyCode] = []
         var mainKey: CGKeyCode?
@@ -563,26 +629,34 @@ public final class ActionExecutor: @unchecked Sendable {
             throw ActionExecutorError.eventCreationFailed
         }
 
+        var postedModifiers: [CGKeyCode] = []
+        defer {
+            for modCode in postedModifiers.reversed() {
+                lock.withLock {
+                    // A stop may already have released the modifier and started a new generation.
+                    guard currentGeneration == expectedGeneration, heldModifiers.remove(modCode) != nil else { return }
+                    if let modUp = CGEvent(keyboardEventSource: src, virtualKey: modCode, keyDown: false) {
+                        modUp.flags = []
+                        stampAndPost(modUp)
+                    }
+                }
+            }
+        }
         for modCode in modKeyCodes {
             if let modDown = CGEvent(keyboardEventSource: src, virtualKey: modCode, keyDown: true) {
                 modDown.flags = flags
-                stampAndPost(modDown)
+                try postInput(modDown, expectedGeneration: expectedGeneration, holding: modCode)
+                postedModifiers.append(modCode)
             }
         }
 
-        try postKeyPress(keyCode: keyCode, flags: flags, source: src)
-
-        for modCode in modKeyCodes.reversed() {
-            if let modUp = CGEvent(keyboardEventSource: src, virtualKey: modCode, keyDown: false) {
-                modUp.flags = []
-                stampAndPost(modUp)
-            }
-        }
+        try postKeyPress(keyCode: keyCode, flags: flags, expectedGeneration: expectedGeneration, source: src)
     }
 
     /// Launches `appName` (resolving common Chinese/English aliases like `QQMusic` <-> `QQ音乐`),
     /// explicitly unminimizes/activates its window to the foreground, and polls until active.
-    private func launchAndActivateApplication(named appName: String) async throws {
+    private func launchAndActivateApplication(named appName: String, expectedGeneration: UInt64) async throws {
+        try await waitForSpeechPause(expectedGeneration: expectedGeneration)
         let candidates = Self.candidateAppNames(for: appName)
 
         // 1. Check already-running regular applications first
@@ -599,6 +673,7 @@ public final class ActionExecutor: @unchecked Sendable {
         if let app = matchedRunning, let bundlePath = app.bundleURL?.path {
             // Reuse a visible window without spawning open or reopening the app.
             if Self.hasVisibleWindow(app) {
+                try await waitForSpeechPause(expectedGeneration: expectedGeneration)
                 if !app.isActive { app.activate() }
                 for _ in 0..<8 {
                     try Task.checkCancellation()
@@ -609,6 +684,7 @@ public final class ActionExecutor: @unchecked Sendable {
                 }
             }
             // Calling `open -a <bundlePath>` also un-hides / un-minimizes closed main windows (e.g. QQ音乐 in menu bar)!
+            try await waitForSpeechPause(expectedGeneration: expectedGeneration)
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             proc.arguments = ["-a", bundlePath]
@@ -618,6 +694,7 @@ public final class ActionExecutor: @unchecked Sendable {
             // 2. Try `open -a` across candidate names, falling back to scanning /Applications
             var launched = false
             for cand in candidates {
+                try await waitForSpeechPause(expectedGeneration: expectedGeneration)
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
                 proc.arguments = ["-a", cand]
@@ -630,6 +707,7 @@ public final class ActionExecutor: @unchecked Sendable {
                 }
             }
             if !launched, let resolvedAppPath = Self.scanApplicationsFolder(matching: candidates) {
+                try await waitForSpeechPause(expectedGeneration: expectedGeneration)
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
                 proc.arguments = ["-a", resolvedAppPath]
@@ -639,7 +717,7 @@ public final class ActionExecutor: @unchecked Sendable {
         }
 
         for _ in 0..<30 {
-            try Task.checkCancellation()
+            try await waitForSpeechPause(expectedGeneration: expectedGeneration)
             if let matching = NSWorkspace.shared.runningApplications.first(where: { app in
                 guard app.activationPolicy == .regular else { return false }
                 let loc = Self.normalizeAppKey(app.localizedName ?? "")
@@ -716,7 +794,8 @@ public final class ActionExecutor: @unchecked Sendable {
         return nil
     }
 
-    private func postKeyPress(keyCode: CGKeyCode, flags: CGEventFlags, source: CGEventSource? = nil) throws {
+    private func postKeyPress(keyCode: CGKeyCode, flags: CGEventFlags, expectedGeneration: UInt64,
+                              source: CGEventSource? = nil) throws {
         guard let src = source ?? makeSource(),
               let down = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false) else {
@@ -724,25 +803,9 @@ public final class ActionExecutor: @unchecked Sendable {
         }
         down.flags = flags
         up.flags = flags
-        stampAndPost(down)
+        try postInput(down, expectedGeneration: expectedGeneration)
         usleep(4_000)
         stampAndPost(up)
-    }
-
-    private func releaseModifiers() {
-        guard let src = makeSource() else { return }
-        let modCodes: [CGKeyCode] = [
-            CGKeyCode(kVK_Command),
-            CGKeyCode(kVK_Shift),
-            CGKeyCode(kVK_Option),
-            CGKeyCode(kVK_Control)
-        ]
-        for code in modCodes {
-            if let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) {
-                up.flags = []
-                stampAndPost(up)
-            }
-        }
     }
 
     // MARK: - KeyCode Table

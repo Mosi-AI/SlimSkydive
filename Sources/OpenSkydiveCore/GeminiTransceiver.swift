@@ -482,9 +482,11 @@ public final class GeminiTransceiver: @unchecked Sendable {
     - NO markdown code fences (```), NO explanations before commands, NO JSON.
     - If the target window/browser is ALREADY visible on screen, interact with it directly (`click X,Y`, `text ...`, `press return`) — do NOT launch another app!
     - To launch or bring a closed/hidden macOS application to the front, output `open <App Name>` (you may follow it with keyboard shortcuts like `hotkey cmd+t`, `text ...`, `press return`, but do NOT guess mouse `click X,Y` coordinates until you see the opened window on the next frame).
+    - Choose the action by intent: use `press` for a named key, keyboard navigation or a move in a keyboard-controlled game; `click X,Y` for a visible button, link, tab or control the user wants selected; `scroll` for moving the page or viewport; and `move` for moving the pointer or hovering. A directional word alone is ambiguous unless the active window or conversation establishes the control scheme. Ask before guessing.
+    - A one-step request authorizes one discrete input. In a keyboard-controlled game, “向上一步” means one `press up`, across all batches and frames. Do not click the board, repeat a blocked move, substitute another direction, or keep playing while waiting for the next instruction.
     - For scrolling down/up a webpage or PDF: `scroll -900,0` scrolls DOWN toward the bottom (negative DY = scroll down; positive DY like `scroll 900,0` = scroll up). You may also use `press pagedown` or `hotkey cmd+down` / `hotkey cmd+up` (avoid `cmd+end` on macOS).
     - NEVER output `done` in the same turn as `open`, `click`, or `press return` — wait for the next frame to visually confirm the action succeeded.
-    - If the user asks you to continuously play a game (e.g. 2048), keep playing multiple thoughtful moves every turn across steps without stopping early.
+    - Continue playing autonomously only when the current user explicitly delegates continued play. In that case choose one move, observe the new board, then decide the next move. A previous game request never grants authority to continue after a user-directed step or stop.
     - When the user asks a question or asks you to read/summarize/list information, navigate/scroll until you can read it clearly, then output `done <complete answer in the user's language>` (multi-line bullet points after `done ` are supported).
     - Before irreversible actions (sending messages/emails, payments, deleting files), stop and output `ask <short confirmation question>`.
 
