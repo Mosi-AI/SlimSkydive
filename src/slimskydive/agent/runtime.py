@@ -7,6 +7,7 @@ c) Shared 32K KV-cache memory (immutable system prompt + append-only timestamped
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import io
 import math
 import time
@@ -721,6 +722,49 @@ class DesktopRuntime:
             return 1.0
 
     # ------------------------------------------------------------ core loop
+    async def _run_workflow(self, goal, plan, runner):
+        """Run only a desktop executor's approved plan, with normal task cancellation."""
+        steps = []
+        self._tasks_processed += 1
+
+        @asynccontextmanager
+        async def step(label):
+            await self._resume_event.wait()
+            if self._cancel_event.is_set():
+                raise asyncio.CancelledError
+            if self.cfg.agent.dry_run:
+                raise RuntimeError("Drive mode ended")
+            cmd = ActionCommand("workflow", {}, label)
+            index = len(steps) + 1
+            await self._emit("action.emit", step=index, raw=label, verb=cmd.verb, args={})
+            started = time.monotonic()
+            error = None
+            try:
+                yield
+            except (Exception, asyncio.CancelledError) as exc:
+                error = str(exc) or "stopped"
+                raise
+            finally:
+                result = ActionResult(cmd, ok=error is None, error=error,
+                                      elapsed_ms=(time.monotonic()-started)*1000)
+                steps.append(result.to_dict())
+                self.history.log_actions(index, label, [result])
+                await self._emit("action.result", step=index, **steps[-1])
+
+        try:
+            await self._emit("task.started", goal=goal, source="long_voice")
+            message = await runner(plan, step)
+            status = "completed"
+        except Exception as exc:
+            status, message = "error", str(exc)
+            await self._emit("error", message=message, goal=goal, step=len(steps))
+        finally:
+            self._state = "idle"
+            self._current_goal = None
+            self.last_action_finished_at = time.monotonic()
+        await self._emit("task.completed", status=status, goal=goal, total_steps=len(steps))
+        return {"status": status, "goal": goal, "steps": steps, "message": message}
+
     async def _run_goal(
         self,
         goal: str,
@@ -732,6 +776,11 @@ class DesktopRuntime:
         early_partial: bool = False,
         direct: ActionCommand | None = None,
     ) -> dict[str, Any]:
+        if source == "long_voice" and not self.cfg.agent.dry_run and not early_partial and not proactive_watch:
+            from ..actions.workflow_intent import match_workflow
+            runner = getattr(self.executor, "run_workflow", None)
+            if runner and (plan := match_workflow(goal)):
+                return await self._run_workflow(goal, plan, runner)
         # Short utterances often reach final ASR without an intermediate partial.
         # Use the same clear grammar without needing a frame or model request.
         instant_clear = None if proactive_watch or early_partial else match_instant_clear(goal)

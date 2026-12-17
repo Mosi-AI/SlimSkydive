@@ -15,6 +15,7 @@ from typing import Callable
 
 SYNTHETIC_EVENT_TAG = 0x534B5944  # "SKYD"
 _ESC_KEYCODE = 53
+_RETURN_KEYCODE = 36
 
 
 class GlobalEscMonitor:
@@ -26,9 +27,11 @@ class GlobalEscMonitor:
         on_esc: Callable[[bool], None],
         *,
         double_window_s: float = 0.65,
+        on_long_task: Callable[[], None] | None = None,
     ) -> None:
         self._loop = loop
         self._on_esc = on_esc
+        self._on_long_task = on_long_task
         self._double_window_s = double_window_s
         self._thread: threading.Thread | None = None
         self._runloop: object | None = None
@@ -59,10 +62,19 @@ class GlobalEscMonitor:
                         if ev_type != Quartz.kCGEventKeyDown:
                             return event
                         keycode = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode))
-                        if keycode != _ESC_KEYCODE:
+                        if keycode not in (_ESC_KEYCODE, _RETURN_KEYCODE):
                             return event
                         tag = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData))
                         if tag == SYNTHETIC_EVENT_TAG:
+                            return event
+                        if keycode == _RETURN_KEYCODE:
+                            flags = Quartz.CGEventGetFlags(event)
+                            combo = Quartz.kCGEventFlagMaskControl | Quartz.kCGEventFlagMaskAlternate
+                            mask = combo | Quartz.kCGEventFlagMaskCommand | Quartz.kCGEventFlagMaskShift
+                            repeat = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat)
+                            if (self._on_long_task and flags & mask == combo and not repeat
+                                    and not self._loop.is_closed()):
+                                self._loop.call_soon_threadsafe(self._on_long_task)
                             return event
                         now = time.monotonic()
                         is_double = (now - self._last_esc_ts) <= self._double_window_s

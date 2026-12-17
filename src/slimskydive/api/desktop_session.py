@@ -310,6 +310,16 @@ class _DesktopWireExecutor:
         self._session = session
         self._local_macos = MacOSExecutor(coord_space=session.base_runtime.cfg.agent.coord_space)
 
+    async def run_workflow(self, plan, step):
+        session = self._session
+        if not session.drive_consent or session.mode != "drive":
+            raise RuntimeError("Long tasks require drive mode")
+        from ..actions.workflows import run
+        message = await run(plan, step)
+        session.append_task_note(message)
+        await session.emit("say", text=message)
+        return message
+
     async def execute(self, cmd: ActionCommand, frame: ScreenFrame | None) -> ActionResult:
         t0 = time.perf_counter()
         verb = cmd.verb.lower()
@@ -514,6 +524,10 @@ class DesktopSession:
         self._has_emitted_ink: bool = False
         self._utterance_emitted_ink: bool = False
         self._esc_monitor: GlobalEscMonitor | None = None
+        self._long_queue: asyncio.Queue[bytes | None] | None = None
+        self._long_worker: asyncio.Task | None = None
+        self._long_parts: list[str] = []
+        self._long_finishing = False
 
         # Build a session-scoped DesktopRuntime with isolated KV memory, history, VAD,
         # and per-session LLM headers/image-dedup tracking (reusing the HTTP pool + ASR client).
@@ -668,6 +682,8 @@ class DesktopSession:
                         self._consecutive_watch_noops += 1
                     else:
                         self._consecutive_watch_noops = 0
+                if verb == "workflow":
+                    self.append_task_note(ev.data["raw"])
                 if verb != "noop":
                     await self.set_label("Working", detail="Action")
             elif ev.type == "reflection.started":
@@ -798,6 +814,9 @@ class DesktopSession:
                 if not partial or _is_voice_filler(partial) or partial == self._last_partial_text:
                     return
                 self._last_partial_text = partial
+                if self._long_queue is not None:
+                    await self.emit("live.transcript", role="user", text=" ".join([*self._long_parts, partial]), final=False)
+                    return
                 print(f"[ASR PARTIAL] {asr_ev.elapsed_ms:.0f}ms -> {partial!r}", flush=True)
                 await self.emit("live.transcript", role="user", text=partial, final=False)
 
@@ -958,7 +977,74 @@ class DesktopSession:
         self._asr_tasks.add(t)
         t.add_done_callback(self._asr_tasks.discard)
 
+    def _discard_long_task(self) -> None:
+        if self._long_queue is None:
+            return
+        self._long_queue = None
+        self._long_finishing = False
+        self._long_parts.clear()
+        self._utterance_gen += 1
+        self._cancel_partial_asr()
+        self.runtime.vad.reset()
+        if self._long_worker and self._long_worker is not asyncio.current_task():
+            self._long_worker.cancel()
+        self._long_worker = None
+
+    def _toggle_long_task(self) -> None:
+        # The Quartz callback schedules us on the session loop. Change routing
+        # synchronously so the next microphone packet cannot use the wrong mode.
+        if not self.live_on or not self.drive_consent or self._long_finishing:
+            return
+        if self._long_queue is not None:
+            self._long_finishing = True
+            self._utterance_gen += 1
+            self._cancel_partial_asr()
+            for event in self.runtime.vad.flush():
+                if event.kind == "speech_end":
+                    self._long_queue.put_nowait(event.pcm + bytes(6400))
+            self._long_queue.put_nowait(None)
+            return
+        if not self._last_pcm_at or time.monotonic() - self._last_pcm_at > 2:
+            return
+        self._utterance_gen += 1
+        self._cancel_partial_asr()
+        for job in list(self._asr_tasks):
+            job.cancel()
+        self.runtime.vad.reset()
+        self._long_queue = asyncio.Queue()
+        self._long_worker = asyncio.create_task(self._collect_long_task(self._long_queue))
+
+    async def _collect_long_task(self, queue: asyncio.Queue[bytes | None]) -> None:
+        try:
+            if not self.runtime.is_idle:
+                await self.runtime.stop_current(reason="long_recording")
+            self.runtime._early_instant_history.clear()
+            await self.set_label("Listening", detail="Long REC")
+            await self.emit("live.transcript", role="user", text="长任务录音中 · ⌃⌥↩ 提交 · Esc 取消", final=False)
+            # Decode in FIFO order. A silence ends one ASR segment, never a task.
+            while (pcm := await queue.get()) is not None:
+                ev = await self.runtime.asr.transcribe(pcm, self.runtime.cfg.vad.sample_rate)
+                if self._long_queue is not queue:
+                    return
+                if ev.text.strip() and not _is_voice_filler(ev.text):
+                    self._long_parts.append(ev.text.strip())
+                    await self.emit("live.transcript", role="user", text=" ".join(self._long_parts), final=False)
+            goal = " ".join(self._long_parts)
+            await self.emit("live.activity", who="user", active=False)
+            await self.emit("live.transcript", role="user", text=goal or "未识别到指令，已取消", final=True)
+            if goal and self.live_on and self.drive_consent and self._long_queue is queue:
+                await self._start_task(goal, source="long_voice")
+            else:
+                await self.set_label("Listening")
+        except Exception as exc:
+            await self.emit("error", code="audio", message=f"Long task cancelled: {str(exc)[:120]}")
+            await self.set_label("Listening" if self.live_on else "Idle")
+        finally:
+            if self._long_queue is queue:
+                self._discard_long_task()
+
     def _pause_audio(self) -> None:
+        self._discard_long_task()
         self.live_on = False
         # A previous listening period cannot prove that capture resumed.
         self._last_pcm_at = None
@@ -972,6 +1058,8 @@ class DesktopSession:
         now = time.monotonic()
         return {
             "listening": self.live_on,
+            "long_recording": self._long_queue is not None,
+            "long_shortcut_ready": bool(self._esc_monitor and self.drive_consent and self.live_on),
             "pcm_packets": self._pcm_packets,
             "screen_frames": self._screen_frames,
             "screen_frame": self.latest_app_frame is not None,
@@ -1019,6 +1107,25 @@ class DesktopSession:
                     if db > -90.0:
                         self._audio_logged_nonzero = True
                         print(f"[AUDIO] Live mic stream active (rms={db:.1f} dBFS)", flush=True)
+                recording = self._long_queue
+                if recording is not None:
+                    if self._long_finishing:
+                        return
+                    for ev in self.runtime.vad.feed(pcm16k):
+                        if self._long_queue is not recording or self._long_finishing:
+                            return
+                        if ev.kind == "speech_start":
+                            self._utterance_gen += 1
+                            self._last_partial_text = ""
+                            await self.emit("live.activity", who="user", active=True)
+                        elif ev.kind == "speech_partial":
+                            self._spawn_partial_asr_job(ev.pcm, self._utterance_gen)
+                        elif ev.kind == "speech_end":
+                            self._utterance_gen += 1
+                            self._cancel_partial_asr()
+                            recording.put_nowait(ev.pcm)
+                            await self.emit("live.activity", who="user", active=False)
+                    return
                 for ev in self.runtime.vad.feed(pcm16k):
                     if ev.kind == "speech_start":
                         self._utterance_gen += 1
@@ -1098,6 +1205,8 @@ class DesktopSession:
             self.client_state.update(d)
             if "drive_consent" in d:
                 self.drive_consent = d["drive_consent"] is True
+                if not self.drive_consent:
+                    self._discard_long_task()
                 if not self.drive_consent and self.mode == "drive":
                     await self.runtime.stop_current(reason="drive_consent_revoked")
                     self.mode = "dry-run"
@@ -1105,13 +1214,14 @@ class DesktopSession:
             return
 
         if etype == "input.text.append":
+            self._discard_long_task()
             text = str(d.get("text") or "").strip()
             if text:
                 await self._start_task(text, source="text")
             return
 
         if etype == "input.audio.end":
-            if not self._ptt_audio:
+            if self._long_queue is not None or not self._ptt_audio:
                 return
             pcm24k = bytes(self._ptt_audio)
             self._ptt_audio.clear()
@@ -1166,6 +1276,7 @@ class DesktopSession:
             return
 
         if etype == "computer.input.nack":
+            self._discard_long_task()
             await self.runtime.stop_current(reason=f"nack:{d.get('scope', 'user')}")
             await self._close_active_tasks("stopped")
             if d.get("scope") == "escape":
@@ -1198,6 +1309,8 @@ class DesktopSession:
         frame_override: ScreenFrame | None = None,
     ) -> None:
         """Unified visual trigger: streams fast live updates into active loops OR starts reactive inference when idle."""
+        if self._long_queue is not None:
+            return
         ag = self.runtime.cfg.agent
         watch_frame = frame_override or self.latest_app_frame
         if watch_frame is None:
@@ -1315,7 +1428,7 @@ class DesktopSession:
         quality = getattr(self.runtime.cfg.agent, "jpeg_quality", 55)
         while True:
             await asyncio.sleep(0.65)
-            if not self.live_on or self.mode == "dry-run" or self.runtime.cfg.agent.dry_run:
+            if self._long_queue is not None or not self.live_on or self.mode == "dry-run" or self.runtime.cfg.agent.dry_run:
                 continue
             # Do not compete with slow-thinking frame recorder; only poll when idle or waiting in fast stream
             if not self.runtime.is_idle and not getattr(self.runtime, "_waiting_for_stream", False):
@@ -1357,13 +1470,17 @@ class DesktopSession:
 
     def _on_global_esc(self, is_double: bool) -> None:
         """Called on the asyncio loop when the user presses physical Esc on macOS."""
-        busy = (not self.runtime.is_idle) or (self._asr_in_flight > 0)
+        busy = self._long_queue is not None or (not self.runtime.is_idle) or (self._asr_in_flight > 0)
         if not busy and not is_double:
             return
         print(f"[ESC] Physical {'double-' if is_double else ''}Esc detected -> stopping immediately", flush=True)
         asyncio.create_task(self._handle_global_esc(is_double))
 
     async def _handle_global_esc(self, is_double: bool) -> None:
+        if self._long_queue is not None:
+            self._discard_long_task()
+            await self.emit("live.activity", who="user", active=False)
+            await self.emit("live.transcript", role="user", text="长任务已取消", final=True)
         self._utterance_gen += 1
         self._cancel_partial_asr()
         for t in list(self._asr_tasks):
@@ -1382,7 +1499,7 @@ class DesktopSession:
     async def run(self) -> None:
         await self.ws.accept()
         if sys.platform == "darwin" and not self.base_runtime.cfg.agent.dry_run:
-            mon = GlobalEscMonitor(asyncio.get_running_loop(), self._on_global_esc)
+            mon = GlobalEscMonitor(asyncio.get_running_loop(), self._on_global_esc, on_long_task=self._toggle_long_task)
             if mon.start():
                 self._esc_monitor = mon
                 print("[ESC] Global physical Esc monitor active (Esc=stop task, Esc×2=pause 24/7)", flush=True)
@@ -1399,6 +1516,7 @@ class DesktopSession:
         except WebSocketDisconnect:
             pass
         finally:
+            self._discard_long_task()
             if self._local_watch_task is not None:
                 self._local_watch_task.cancel()
                 await asyncio.gather(self._local_watch_task, return_exceptions=True)
