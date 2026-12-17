@@ -41,16 +41,19 @@ public final class AgentSession: ObservableObject {
     public private(set) var taskMode: AgentTaskMode = .control
     public var onAnnotationEvent: ((ScreenAnnotationEvent) -> Void)?
 
+    public let chat = ChatFeed()
     public let screenStream: ScreenStream
     public let executor: ActionExecutor
     public let interruptionMonitor: InputInterruptionMonitor
     public let transceiver: GeminiTransceiver
     public lazy var liveSession: GeminiLiveSession = {
         let ls = GeminiLiveSession()
+        ls.gateMode = .saved
         ls.onLogEvent = { [weak self] msg in
             self?.actionLog.append(msg)
         }
-        ls.onVoiceStopRequested = { [weak self] in
+        ls.onVoiceStopRequested = { [weak self, weak ls] in
+            if let command = ls?.finalTranscript { self?.chat.prompt(command, voice: true) }
             self?.stop()
         }
         ls.onSpeechStarted = { [weak self] in
@@ -61,7 +64,8 @@ public final class AgentSession: ObservableObject {
             if self.workspace == nil && self.taskMode == .control {
                 ScreenStream.activateTopWindowOnDisplay(self.screenStream.effectiveTargetDisplayID())
             }
-            self.startTask(goal: command)
+            self.chat.prompt(command, voice: true)
+            self.beginTask(goal: command)
         }
         return ls
     }()
@@ -161,7 +165,7 @@ public final class AgentSession: ObservableObject {
 
     public func continueGuidance() {
         guard let guidanceProgress else { return }
-        startTask(goal: guidanceProgress.goal)
+        beginTask(goal: guidanceProgress.goal)
     }
 
     private func emitAnnotation(_ event: ScreenAnnotationEvent, runID: UInt64) throws {
@@ -179,6 +183,7 @@ public final class AgentSession: ObservableObject {
         stop()
         workspaceNeedsSelection = false
         workspace = nil
+        chat.reset()
         conversationHistory.removeAll()
         actionLog.removeAll()
         latestTelemetry = nil
@@ -189,6 +194,13 @@ public final class AgentSession: ObservableObject {
     /// Supports full-duplex Live Steering: if called while an existing task is mid-flight,
     /// snapshots the partial progress into `conversationHistory` before seamlessly steering to the new goal!
     public func startTask(goal: String) {
+        let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        chat.prompt(text, voice: false)
+        beginTask(goal: text)
+    }
+
+    private func beginTask(goal: String) {
         let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -237,8 +249,19 @@ public final class AgentSession: ObservableObject {
         actionLog.removeAll()
         latestTelemetry = nil
         status = .running(step: 1, detail: "准备画面与热连接...")
+        chat.prompt(trimmed, voice: false)
         await runLoop(goal: trimmed, runID: myRunID, initialDisplay: 0)
         return status
+    }
+
+    private func recordTool(_ action: DSLAction, runID: UInt64) {
+        guard activeRunID == runID, !Task.isCancelled else { return }
+        chat.tool(action)
+    }
+
+    private func recordResponse(_ chunk: String, id: UUID, step: Int, runID: UInt64) throws {
+        guard activeRunID == runID, !Task.isCancelled else { throw CancellationError() }
+        chat.response(chunk, id: id, step: step)
     }
 
     // MARK: - Core Streaming Closed Loop
@@ -284,6 +307,8 @@ public final class AgentSession: ObservableObject {
                 for action in reflex.actions {
                     DiagnosticLog.info("⚡ Instant Local Reflex executing: \(action)")
                     try await executor.execute(action, mapper: mapper, expectedGeneration: expectedGen)
+                    guard !Task.isCancelled, activeRunID == runID else { return }
+                    chat.tool(action, local: true)
                     if case .openApp = action, let newDisp = ScreenStream.displayIDOfFrontmostAppWindow() {
                         screenStream.setLockedDisplayID(newDisp)
                     }
@@ -434,9 +459,11 @@ public final class AgentSession: ObservableObject {
                     switch action {
                     case .annotate(let annotation):
                         try await self?.emitAnnotation(.draw(annotation, displayID: frame.displayID, mapper: frame.mapper), runID: runID)
+                        await self?.recordTool(action, runID: runID)
                         parserBox.didAnnotate = true
                     case .clearAnnotations:
                         try await self?.emitAnnotation(.clear, runID: runID)
+                        await self?.recordTool(action, runID: runID)
                         parserBox.didAnnotate = false
                     case .selectDisplay(let number):
                         guard workspace != nil else { throw WorkspaceError.selection }
@@ -458,10 +485,12 @@ public final class AgentSession: ObservableObject {
                             if let ix = optX, let iy = optY { return (ix, iy) }
                             return nil
                         }()
+                        var inspected = false
                         let report = AccessibilityInspector.inspectInteractiveElements(
                             mapper: frame.mapper,
-                            focusNormalized: focus, requireTargetDisplay: workspace != nil
+                            focusNormalized: focus, requireTargetDisplay: workspace != nil, onInspected: { inspected = true }
                         )
+                        if inspected { await self?.recordTool(action, runID: runID) }
                         parserBox.setInspectedAXReport(report)
                         DiagnosticLog.info("Executed AX inspect (lines=\(report.components(separatedBy: "\n").count))")
                     default:
@@ -483,6 +512,7 @@ public final class AgentSession: ObservableObject {
                                 expectedGeneration: expectedGen,
                                 verifyKeyboardFocus: workspace != nil
                             )
+                            await self?.recordTool(action, runID: runID)
                             if case .openApp = action {
                                 parserBox.didOpenAppFence = true
                                 if workspace == nil, let newDisp = ScreenStream.displayIDOfFrontmostAppWindow() {
@@ -503,7 +533,9 @@ public final class AgentSession: ObservableObject {
                         self.status = .running(step: step, detail: mode == .guide ? "正在定位下一步…" : "正在流式执行动作...")
                     }
                 }
-                let onChunk: @Sendable (String) async throws -> Void = { chunk in
+                let responseID = UUID()
+                let onChunk: @Sendable (String) async throws -> Void = { [weak self] chunk in
+                    try await self?.recordResponse(chunk, id: responseID, step: step, runID: runID)
                     let readyActions = parserBox.feed(chunk)
                     try await dispatchActions(readyActions)
                 }
@@ -629,6 +661,7 @@ public final class AgentSession: ObservableObject {
             if let next = parserBox.displaySwitch.targetIndex, next != activeDisplay {
                 clearAnnotations()
                 activeDisplay = next
+                chat.tool(.selectDisplay(next + 1))
                 previousClickNormalized = nil
                 pendingAXContext = nil
                 lastStepSignature = ""
@@ -722,15 +755,20 @@ public final class AgentSession: ObservableObject {
             // Stop any one-shot text loop before entering full-duplex Live mode
             stop()
             interruptionMonitor.start()
-            let cfg = transceiver.currentConfiguration()
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.liveSession.start(
-                    apiKey: cfg.geminiLiveApiKey,
-                    model: cfg.geminiLiveModel,
-                    baseURL: cfg.baseURL
-                )
-            }
+            startVoiceInput()
+        }
+    }
+
+    public func restartActiveVoiceInput() {
+        guard liveSession.isActive else { return }
+        liveSession.stop()
+        startVoiceInput()
+    }
+
+    private func startVoiceInput() {
+        let cfg = transceiver.currentConfiguration()
+        Task { @MainActor [weak self] in
+            await self?.liveSession.start(apiKey: cfg.geminiLiveApiKey, model: cfg.geminiLiveModel, baseURL: cfg.baseURL)
         }
     }
 

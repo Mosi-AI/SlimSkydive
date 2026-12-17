@@ -33,7 +33,12 @@ public final class LiveAudioEngine: @unchecked Sendable {
     private var pcmAccumulator = Data()
     private var running: Bool = false
     private var micCaptureActive: Bool = false
-    private var deviceConnectObserver: NSObjectProtocol?
+    private var captureMonitor: DispatchSourceTimer?
+    private var lastBufferAt: TimeInterval?
+    private var monitorStartedAt: TimeInterval = 0
+    private var recoveryAttempts = 0
+    /// Delivered on the main queue for the active capture session.
+    var onCaptureRecovery: (@MainActor (_ exhausted: Bool) -> Void)?
     private var ambientNoiseFloor: Float = 0.0035
     private var speechHangoverFramesRemaining: Int = 0
     private var didLogFirstSpeechFrame: Bool = false
@@ -115,31 +120,17 @@ public final class LiveAudioEngine: @unchecked Sendable {
             throw LiveAudioEngineError.noMicrophoneConnected
         }
 
-        // 3. Observe hot-plug events so putting on AirPods / plugging in a 3.5mm or USB mic mid-session requests TCC & activates voice input automatically!
-        let obs = NotificationCenter.default.addObserver(
-            forName: AVCaptureDevice.wasConnectedNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let self, self.isRunning else { return }
-            if let dev = note.object as? AVCaptureDevice, dev.hasMediaType(.audio) {
-                DiagnosticLog.info("LiveAudioEngine detected hot-plugged microphone: \(dev.localizedName)")
-                Task {
-                    let granted = await Self.requestMicrophonePermission()
-                    guard granted else { return }
-                    // Brief 350ms settle for macOS CoreAudio aggregate/jack switching to stabilize
-                    try? await Task.sleep(nanoseconds: 350_000_000)
-                    let ok = self.tryStartMicrophoneCaptureIfAvailable()
-                    if ok {
-                        self.onMicAvailabilityChanged?(true, dev.localizedName)
-                    }
-                }
-            }
+        // Bluetooth profile changes can stop AVAudioEngine immediately after start() succeeds.
+        // Check the tap heartbeat as well as isRunning to catch a silent/stalled graph.
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        let engine = lock.withLock { captureEngine }
+        timer.setEventHandler { [weak self, weak engine] in
+            guard let self, let engine else { return }
+            MainActor.assumeIsolated { self.checkCapture(engine) }
         }
-        lock.withLock {
-            self.deviceConnectObserver = obs
-        }
-
+        lock.withLock { captureMonitor = timer }
+        timer.resume()
         return micStarted
     }
 
@@ -155,6 +146,7 @@ public final class LiveAudioEngine: @unchecked Sendable {
             return false
         }
 
+        lock.withLock { lastBufferAt = nil; recoveryAttempts = 0; monitorStartedAt = ProcessInfo.processInfo.systemUptime }
         let capEng = AVAudioEngine()
         let inputNode = capEng.inputNode
         let hwInFmt = inputNode.inputFormat(forBus: 0)
@@ -165,17 +157,7 @@ public final class LiveAudioEngine: @unchecked Sendable {
             return false
         }
 
-        guard let tapFmt = AVAudioFormat(
-            standardFormatWithSampleRate: hwInFmt.sampleRate,
-            channels: hwInFmt.channelCount
-        ) else {
-            return false
-        }
-
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: tapFmt) { [weak self] buffer, _ in
-            self?.processMicTapBuffer(buffer)
-        }
-
+        installInputTap(on: capEng)
         capEng.prepare()
         do {
             try capEng.start()
@@ -193,20 +175,58 @@ public final class LiveAudioEngine: @unchecked Sendable {
         }
     }
 
+    private func installInputTap(on engine: AVAudioEngine) {
+        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
+            self?.processMicTapBuffer(buffer)
+        }
+    }
+
+    @MainActor
+    private func checkCapture(_ engine: AVAudioEngine) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let stalled = lock.withLock {
+            running && captureEngine === engine && now - (lastBufferAt ?? monitorStartedAt) >= 2
+        }
+        guard stalled else { return }
+        let attempt = lock.withLock {
+            recoveryAttempts += 1
+            monitorStartedAt = now
+            lastBufferAt = nil
+            pcmAccumulator.removeAll(keepingCapacity: true)
+            return recoveryAttempts
+        }
+        DiagnosticLog.info("LiveAudioEngine: no input buffers for 2s; engineRunning=\(engine.isRunning), recovery=\(attempt)")
+        if attempt > 3 {
+            stop()
+            onCaptureRecovery?(true)
+            return
+        }
+        onCaptureRecovery?(false)
+        // Reuse the same engine/device so restarting does not create another Bluetooth aggregate.
+        engine.stop()
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        guard format.channelCount > 0, format.sampleRate > 0 else {
+            return
+        }
+        engine.inputNode.removeTap(onBus: 0)
+        installInputTap(on: engine)
+        engine.prepare()
+        do { try engine.start() }
+        catch { DiagnosticLog.info("LiveAudioEngine: recovery failed: \(error.localizedDescription)") }
+    }
+
     public func stop() {
-        let (capEng, obs): (AVAudioEngine?, NSObjectProtocol?) = lock.withLock {
+        let (capEng, timer): (AVAudioEngine?, DispatchSourceTimer?) = lock.withLock {
             let ce = captureEngine
-            let ob = deviceConnectObserver
+            let ob = captureMonitor
             captureEngine = nil
-            deviceConnectObserver = nil
+            captureMonitor = nil
             pcmAccumulator.removeAll()
             micCaptureActive = false
             running = false
             return (ce, ob)
         }
-        if let obs {
-            NotificationCenter.default.removeObserver(obs)
-        }
+        timer?.cancel()
         capEng?.inputNode.removeTap(onBus: 0)
         capEng?.stop()
     }
@@ -217,6 +237,11 @@ public final class LiveAudioEngine: @unchecked Sendable {
         let srcRate = buffer.format.sampleRate
         guard srcRate > 0 else { return }
 
+        lock.withLock {
+            let now = ProcessInfo.processInfo.systemUptime
+            lastBufferAt = now
+            if now - monitorStartedAt >= 2 { recoveryAttempts = 0 }
+        }
         if lock.withLock({ _isMuted }) {
             onMicLevel?(0.0)
             return

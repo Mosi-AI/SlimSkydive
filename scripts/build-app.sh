@@ -4,6 +4,17 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# Preserve this Mac's enrolled development identity, including when a caller passes "-".
+PIN_FILE="$HOME/Library/Application Support/SlimSkydive/signing-identity"
+if [[ -f "$PIN_FILE" ]]; then
+    PINNED_IDENTITY="$(cat "$PIN_FILE")"
+    if [[ -z "$PINNED_IDENTITY" ]] || ! security find-identity -v -p codesigning | awk -v id="$PINNED_IDENTITY" '$2 == id { found=1 } END { exit !found }'; then
+        echo "找不到这台 Mac 已绑定的签名证书，已停止打包。" >&2
+        exit 1
+    fi
+    export OPENSKYDIVE_CODESIGN_IDENTITY="$PINNED_IDENTITY"
+fi
+
 echo "🔨 Building SlimSkydive (release)..."
 swift build --disable-sandbox -c release
 
@@ -15,6 +26,9 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR"
 
 cp "$ROOT_DIR/.build/release/OpenSkydive" "$MACOS_DIR/OpenSkydive"
+
+mkdir -p "$CONTENTS_DIR/Resources"
+cp "$ROOT_DIR/Sources/OpenSkydiveCore/asr_worker.py" "$CONTENTS_DIR/Resources/"
 
 cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -1,14 +1,16 @@
 # 🪂 SlimSkydive
 
-**SlimSkydive** 是一个受 OpenAI `Skydive.app` 启发的**纯原生 macOS 极速桌面操控智能体（Low-Latency Native Computer Use Agent）**，基于 **Swift 6 + ScreenCaptureKit + CoreGraphics + Accessibility + CoreAudio** 单进程构建，**零第三方依赖**。
+**SlimSkydive** 是一个受 OpenAI `Skydive.app` 启发的**纯原生 macOS 极速桌面操控智能体（Low-Latency Native Computer Use Agent）**，基于 **Swift 6 + ScreenCaptureKit + CoreGraphics + Accessibility + CoreAudio** 构建。原生宿主无第三方 Swift 包依赖，选用本地语音输入时会启动独立的 sherpa-onnx 推理进程。
 
 它致力于解决传统桌面 Agent “截屏慢、JSON Tool Call 冗长、抢夺用户真实鼠标、弹窗抢焦点、语音对话打断音乐”的痛点，在公开多模态 API 之上探索逼近原生级的**流式桌面交互与全双工「只听不说」语音操控体验**。
 
 ---
 
+首次安装想用本地语音输入？请先按下文下载模型并开启麦克风监听。[启用本地 ASR](#local-asr)
+
 ## ✨ 核心特性
 
-- **⚡ 常驻 GPU 帧缓冲 + 边缘刻度瘦身（`~25ms` 快照）**：后台常驻 10fps `SCStream` 内存帧，利用 `SCContentFilter` 让自身悬浮窗与虚拟光标对截图隐身；单帧压缩至 `~100KB` 并附带 `0..1000` 归一化边缘刻度。
+- **屏幕帧缓存与坐标网格**：后台使用 10fps `SCStream` 缓存画面，并用 `SCContentFilter` 排除自身窗口。发送给模型的 JPEG 在归一化坐标 100 至 900 处绘制 9 条竖线和 9 条横线，底边标 X、右边标 Y。
 - **🎯 视觉 + 无障碍树（AX）混合精准定位**：在每轮 `48ms` 预算内提取前台目标窗口的交互控件精确中心坐标，自动过滤全屏浏览器伴生窄条工具栏（`NSToolbarFullScreenWindow`），支持三屏异构负坐标映射。
 - **⌨️ 流式微 DSL + Instant Typing（边生成边执行）**：摒弃 JSON Function Calling，模型每吐出一行 `\n` 立即执行点击/快捷键；遇到 `text ` 前缀按字符流实时敲入目标窗口（`0.4ms` Unicode 直输）。
 - **🏎️ `<5ms` 本地零大模型反射路由**：对“往下滑”、“刷新一下”、“新建标签页”、“打开某 App”等高频单意图原子指令直接本地短路执行，跳过网络往返。
@@ -48,6 +50,7 @@
 ├── Tests/
 │   └── OpenSkydiveTests/              # Swift Testing 核心单元测试套件
 ├── scripts/
+│   ├── setup-local-asr.sh             # 安装本地语音识别环境及模型
 │   ├── setup-cert.sh                  # 一键生成本机固定代码签名证书（永久保留 macOS 权限）
 │   └── build-app.sh                   # Release 编译并打包签名 dist/SlimSkydive.app
 └── docs/
@@ -103,16 +106,59 @@ open ./dist/SlimSkydive.app
   - 若配置了 Google 官方 `GEMINI_API_KEY`，即可直接启用 **`🚀直连` (`gemini-3.5-flash-lite`)** 低延迟通道与 **`🎙️ 语音(⌥V)` (`gemini-3.1-flash-live-preview`)** 全双工静默语音发令；
   - 若同时配置了 OpenAI 兼容接口（`OPENSKYDIVE_BASE_URL` + `OPENSKYDIVE_API_KEY`），可在悬浮窗上一键无缝切换 **`⚡极速` (`qwen3-vl-plus`) / `🚀直连` / `🧠深度` (`gpt-6.1-sol`)**。
 
-### 5. 命令行开发构建、单次执行与单元测试
+<a id="local-asr"></a>
+
+### 5. 启用本地 ASR（Apple Silicon，可选）
+
+首次打开应用默认使用 Gemini Live。要让麦克风音频在 Mac 上转写，需要手动安装一次 Nemotron 模型。
+
+1. 在下载的 `ning-dev` 仓库根目录运行以下命令。需要联网，并准备好 Python 3（已验证 Python 3.12）。
+
+   ```bash
+   ./scripts/setup-local-asr.sh
+   ```
+
+   脚本会创建独立 Python 环境，下载 160 ms 和 320 ms 两套 INT8 ONNX 模型（合计约 1.36 GB），校验 SHA-256 后保存到 `~/Library/Application Support/SlimSkydive/asr`。如需指定 Python，可在命令前加上 `PYTHON=/path/to/python3`。
+2. 打开 SlimSkydive，按 **⌥Space** 呼出面板，在 **语音输入** 下拉框选择 **本地 Nemotron**。
+3. 按 **⌥V** 开始监听，首次使用时允许麦克风访问。等面板显示 **4/4 本地模型已就绪** 后说一句话，即可在 ASR 气泡中看到流式转写。再次按 **⌥V** 结束监听。
+
+后续开启本地识别时，应用直接从磁盘加载所选模型。麦克风音频在本机以 16 kHz 单声道逐块识别；若选用 Jev 判定，定稿文本会发给 Jev，桌面任务仍按配置路由。
+
+主面板可调整以下参数。设置会自动保存；监听期间修改会重新加载识别器，并丢弃尚未定稿的半句话。
+
+| 参数 | 可选值 | 默认值 |
+| --- | --- | --- |
+| 语言提示 | 中文、英语、自动 | 中文 |
+| 模型分块 | 160、320 ms，对应不同的编码器 | 320 ms |
+| CPU 推理线程 | 1、2、4、6、8 | 4 |
+| 句末静音 | 400、600、800、1000、1200、1600 ms，较长值允许句中停顿 | 800 ms |
+
+运行 `SLIM_TEST_LOCAL_ASR=1 swift test` 可启用真实模型集成测试。测试使用系统 Tingting 声音生成普通话指令，按麦克风的 64 ms 节奏从 Swift 送入识别进程，检查说话期间出现中间结果、句末仅提交一次。模型来源见 [NVIDIA 模型卡](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)、[160 ms ONNX 导出](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-160ms-int8-2026-06-11) 和 [320 ms ONNX 导出](https://huggingface.co/Masterx/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-2026-06-11)。
+
+### 查看语音和任务的执行时间
+
+本地模型进度条按启动识别进程、导入推理库、加载 ONNX 权重、创建识别流的实际事件更新，达到 4/4 时可开始识别。实时转写展示当前半句话，最近定稿保留上一个完整识别结果，执行桌面任务期间也能阅读。
+
+主面板的执行时间线保留最近 30 秒，每格 250 ms。点击任意格可冻结画面，查看这一格的起止时刻和所有活动；点“继续”返回实时画面。浅色格为空闲，彩色表示该阶段在格内发生过。多行同时着色表示活动落在同一时间片，短事件可能在片内先后发生。
+
+屏幕帧入缓存记录 ScreenCaptureKit 实际交付的完整帧。本地解码使用 Python 识别进程的单调时钟计时。云端转写记录客户端收到文字的时刻。LLM 等待首字从发送请求开始，流式响应从第一个有效文本片段持续到客户端结束消费响应，涵盖流式执行动作的等待时间。
+
+### 6. 命令行开发构建、单次执行与单元测试
 
 ```bash
 # Debug 编译
 swift build
 
-# 运行全套单元测试（若仅安装 CommandLineTools 而未装完整 Xcode，可附带 testing plugin 路径）
+# 运行全套单元测试
 swift test
-# 或（纯 CommandLineTools 环境）：
-swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
+# 本机 Command Line Tools（Swift 6.2.4） 需要显式指定 Testing.framework。
+# 添加 SLIM_TEST_LOCAL_ASR=1 会同时验证两个本地模型分块。
+fw=/Library/Developer/CommandLineTools/Library/Developer/Frameworks
+SLIM_TEST_LOCAL_ASR=1 swift test \
+  -Xswiftc -Xfrontend -Xswiftc -disable-cross-import-overlays \
+  -Xswiftc -F -Xswiftc "$fw" \
+  -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing \
+  -Xlinker -F"$fw" -Xlinker -rpath -Xlinker "$fw"
 
 # 命令行直接执行单次任务并在终端输出逐帧毫秒级遥测
 swift run OpenSkydive "帮我打开浏览器搜索 OpenAI Skydive"

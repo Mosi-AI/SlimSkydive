@@ -148,6 +148,8 @@ public final class ActionExecutor: @unchecked Sendable {
         verifyKeyboardFocus: Bool = false
     ) async throws {
         try checkGeneration(expectedGeneration)
+        let trace = ActivityTimeline.shared.begin(.action)
+        defer { ActivityTimeline.shared.end(trace) }
 
         switch action {
         case .moveAbsolute(let nx, let ny):

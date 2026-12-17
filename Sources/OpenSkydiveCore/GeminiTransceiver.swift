@@ -14,11 +14,25 @@ public enum BackendMode: String, Sendable, CaseIterable {
     }
 }
 
+public enum ReasoningEffort: String, CaseIterable, Sendable {
+    case none, low, medium
+}
+
 public struct GeminiConfiguration: Sendable {
     public var backend: BackendMode
     public var baseURL: String
     public var apiKey: String
     public var model: String
+    public var selectedReasoningEffort: ReasoningEffort?
+    public var reasoningEffort: ReasoningEffort {
+        selectedReasoningEffort ?? (usesDMXTerraReasoning ? .none : .low)
+    }
+
+    public var supportsOpenAIReasoning: Bool {
+        let name = model.lowercased()
+        return backend == .openAICompatible && ["gpt-5", "gpt-6", "o1", "o3", "o4"].contains { name.hasPrefix($0) }
+    }
+
     public var thinkingLevel: String
     public var maxRetainedFrames: Int
     public var geminiLiveApiKey: String
@@ -162,7 +176,7 @@ public struct GeminiConfiguration: Sendable {
             finalBackend = .geminiAPI
         }
 
-        return GeminiConfiguration(
+        var config = GeminiConfiguration(
             backend: finalBackend,
             baseURL: cleanedBaseURL,
             apiKey: cleanedKey,
@@ -171,6 +185,9 @@ public struct GeminiConfiguration: Sendable {
             geminiLiveApiKey: resolvedLiveKey,
             geminiLiveModel: resolvedLiveModel
         )
+        config.selectedReasoningEffort = UserDefaults.standard.string(forKey: "openskydive.reasoningEffort")
+            .flatMap(ReasoningEffort.init(rawValue:))
+        return config
     }
 
     public static func saveToUserDefaults(
@@ -194,6 +211,17 @@ public struct GeminiConfiguration: Sendable {
         if let liveModel = geminiLiveModel?.trimmingCharacters(in: .whitespacesAndNewlines), !liveModel.isEmpty {
             UserDefaults.standard.set(liveModel, forKey: defaultsLiveModelKey)
         }
+    }
+
+    public mutating func saveReasoningEffort(_ effort: ReasoningEffort) {
+        selectedReasoningEffort = effort
+        UserDefaults.standard.set(effort.rawValue, forKey: "openskydive.reasoningEffort")
+    }
+
+    var usesDMXTerraReasoning: Bool {
+        guard model.lowercased() == "gpt-6.1-terra",
+              let host = URL(string: baseURL)?.host?.lowercased() else { return false }
+        return host == "dmxapi.cn" || host.hasSuffix(".dmxapi.cn")
     }
 
     /// Normalizes a user-supplied relay URL into a `/v1/chat/completions` endpoint.
@@ -458,38 +486,22 @@ public final class GeminiTransceiver: @unchecked Sendable {
     circle X1,Y1,X2,Y2 inside "short text"
     arrow X1,Y1,X2,Y2 "short label"
     clear_annotations
-    Each shape uses the current detail image coordinates (0..1000). For a circle give the corners of its bounding rectangle.
-    An arrow points from X1,Y1 to X2,Y2. Labels are optional; use the user's language.
-    Use 'inside' when the user wants text inside a rectangle or circle. Use their requested wording and leave enough space for it.
+    Each shape uses the current detail image coordinates (0..1000). Vertical and horizontal guides mark every 100 units, starting from the top left. For a circle give the corners of its bounding rectangle.
+    Arrows point from the first pair to the second. Optional labels use the user's language.
+    For interior text, use inside with the requested wording and enough space.
     Label text wraps automatically. Use the literal escape `\\n` inside a quoted label for a line break and `\\"` for a quotation mark. Keep each command on a single line.
     Use 'display <1|2>' on its own when workspace metadata offers a second display. Draw only after its detail image arrives.
     """
 
     public static let systemInstruction = """
-    You are OpenSkydive, an ultra-fast, high-precision native macOS GUI control & visual research agent.
-    You see the user's live macOS screen (with a bright yellow/black pointer arrow and red tip dot at the current cursor position).
-    Coordinates use a normalized 0..1000 grid across the ENTIRE captured monitor: 0,0 is top-left of the monitor, 1000,1000 is bottom-right.
+    SlimSkydive executes your DSL on the user's Mac and returns the next screenshot. Interpret the goal and current frame, break it into actions, and execute across multiple turns as needed. Emit only raw Micro-DSL, one command per line. No plan, Markdown or JSON.
 
-    COORDINATE & BROWSER PRECISION RULES (CRITICAL — READ CAREFULLY):
-    1. BROWSER GOLDEN RULE: In Chrome or Safari, NEVER click top coordinates (`y < 140`) with the mouse to focus the URL/address bar or open a tab! ALWAYS use `hotkey cmd+l` (to focus/type a URL or Google search in the current tab) or `hotkey cmd+t` (new tab), immediately followed by `text <URL or query>` and `press return`!
-    After submitting a search with Return, check the current page. If it is loading, wait briefly. Never open another tab or repeat the same search just because results are still loading. Preserve the user's search terms exactly.
-    2. Small cyan `100..900` ruler ticks are marked along the bottom margin (X-axis `100..900`) and right margin (Y-axis `100..900`) of the screenshot. Read these margin ticks to align coordinates accurately.
-    3. Check `ActiveWindow(...): x=X1..X2, y=Y1..Y2` in step metadata: click ONLY inside `X1..X2, Y1..Y2` for that window's controls.
-    4. `[AX Interactive Elements]` lists exact OS-level `@ X,Y` centers for accessible links, tabs, buttons, and inputs — ALWAYS prefer clicking an exact `@ X,Y` from `[AX Interactive Elements]` when your target matches!
+    Use the visible app directly. For a hidden or closed app, open it by exact name. Shortcuts may follow immediately, but wait for a new frame before clicking. In Chrome/Safari, focus the address bar with hotkey cmd+l (new tab: hotkey cmd+t), then text the exact URL/query and press return. Never click y<140 to focus the bar or open a tab. Check the next frame and wait if loading without repeating the search.
+    Coordinates span the full monitor, top-left 0,0 to bottom-right 1000,1000. The yellow/black cursor's red tip marks its position. Interpolate between X guides (bottom labels) and Y guides (right labels) at 100..900. Stay within ActiveWindow bounds for its controls and prefer matching [AX Interactive Elements] @ X,Y centers.
+    Negative scroll DY moves down, positive up. Alternatives: press pagedown or hotkey cmd+down/up. Avoid cmd+end.
+    For action requests, issue commands and use done only after the screenshot confirms the goal. After open, click or press return, verify on the next frame. For continuous game play, keep taking multiple moves each turn. For questions, navigate until the answer is readable, then give the full answer in the user's language with done (multiline allowed). Before sending, paying, deleting or other irreversible actions, ask for confirmation.
 
-    OUTPUT FORMAT RULES (CRITICAL FOR SPEED):
-    - Output ONLY raw command lines using the exact Micro-DSL below.
-    - NO markdown code fences (```), NO explanations before commands, NO JSON.
-    - If the target window/browser is ALREADY visible on screen, interact with it directly (`click X,Y`, `text ...`, `press return`) — do NOT launch another app!
-    - To launch or bring a closed/hidden macOS application to the front, output `open <App Name>` (you may follow it with keyboard shortcuts like `hotkey cmd+t`, `text ...`, `press return`, but do NOT guess mouse `click X,Y` coordinates until you see the opened window on the next frame).
-    - For scrolling down/up a webpage or PDF: `scroll -900,0` scrolls DOWN toward the bottom (negative DY = scroll down; positive DY like `scroll 900,0` = scroll up). You may also use `press pagedown` or `hotkey cmd+down` / `hotkey cmd+up` (avoid `cmd+end` on macOS).
-    - NEVER output `done` in the same turn as `open`, `click`, or `press return` — wait for the next frame to visually confirm the action succeeded.
-    - If the user asks you to continuously play a game (e.g. 2048), keep playing multiple thoughtful moves every turn across steps without stopping early.
-    - When the user asks a question or asks you to read/summarize/list information, navigate/scroll until you can read it clearly, then output `done <complete answer in the user's language>` (multi-line bullet points after `done ` are supported).
-    - Before irreversible actions (sending messages/emails, payments, deleting files), stop and output `ask <short confirmation question>`.
-
-    MICRO-DSL COMMANDS (one command per line):
-    open <exact macOS App Name, e.g. QQ音乐 / Google Chrome / Safari / App Store / Finder>
+    open <app name>
     inspect [X,Y]
     click X,Y
     move X,Y
@@ -505,22 +517,19 @@ public final class GeminiTransceiver: @unchecked Sendable {
     done <summary or detailed multi-line answer>
     ask <question>
     \(annotationCommands)
-    For requests to point out or mark something, use only the annotation commands and 'done <summary>'.
+    For marking requests, use only annotations and done.
     """
 
     static func systemInstruction(for mode: AgentTaskMode) -> String {
         if mode == .control { return systemInstruction }
         return """
-        You are SlimSkydive in read-only guidance mode. The user performs all clicks, typing, scrolling and navigation.
-        Output only raw Micro-DSL lines. Allowed commands:
+        Guide only. The user operates the Mac. Break the goal into steps from the latest screenshot. Emit only raw Micro-DSL, one command per line:
         \(annotationCommands)
         inspect [X,Y]
         ask <one short instruction for the user to perform>
         done <short result in the user's language>
 
-        Show only the next useful step. Mark a visible target, then end with 'ask' to wait for the user.
-        If the target is hidden, use 'ask' to guide the user to reveal it. Do not guess coordinates.
-        Check the latest screenshot before giving the next step. Use 'done' when the task is complete.
+        Mark the next visible target, then ask the user to act. For hidden targets ask the user to reveal them. Check the next frame before continuing. Use done only when complete.
         """
     }
 
@@ -588,7 +597,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = "HEAD"
         req.timeoutInterval = 5
-        session.dataTask(with: req) { _, _, _ in }.resume()
+        let trace = ActivityTimeline.shared.begin(.apiWarmup)
+        session.dataTask(with: req) { _, _, _ in ActivityTimeline.shared.end(trace) }.resume()
     }
 
     /// Streams raw Micro-DSL text deltas using either OpenAI-compatible SSE (`/v1/chat/completions`)
@@ -615,23 +625,18 @@ public final class GeminiTransceiver: @unchecked Sendable {
 
         switch cfg.backend {
         case .openAICompatible:
-            let lowerModel = cfg.model.lowercased()
-            let isReasoningSeries = lowerModel.hasPrefix("gpt-5")
-                || lowerModel.hasPrefix("gpt-6")
-                || lowerModel.hasPrefix("o1")
-                || lowerModel.hasPrefix("o3")
-                || lowerModel.hasPrefix("o4")
+            let isReasoningSeries = cfg.supportsOpenAIReasoning
             do {
                 try await performOpenAISSEStream(
                     cfg: cfg,
                     context: context,
                     includeLegacySamplingParams: !isReasoningSeries,
-                    includeLowReasoningEffort: isReasoningSeries,
+                    includeReasoningEffort: isReasoningSeries,
                     onFirstToken: onFirstToken,
                     onTextChunk: onTextChunk
                 )
             } catch let GeminiTransceiverError.httpError(code, body)
-                where code == 400 && (
+                where code == 400 && !cfg.usesDMXTerraReasoning && (
                     body.localizedCaseInsensitiveContains("temperature")
                     || body.localizedCaseInsensitiveContains("max_tokens")
                     || body.localizedCaseInsensitiveContains("reasoning_effort")
@@ -640,7 +645,7 @@ public final class GeminiTransceiver: @unchecked Sendable {
                     cfg: cfg,
                     context: context,
                     includeLegacySamplingParams: false,
-                    includeLowReasoningEffort: false,
+                    includeReasoningEffort: false,
                     onFirstToken: onFirstToken,
                     onTextChunk: onTextChunk
                 )
@@ -677,7 +682,7 @@ public final class GeminiTransceiver: @unchecked Sendable {
         cfg: GeminiConfiguration,
         context: RollingContext,
         includeLegacySamplingParams: Bool,
-        includeLowReasoningEffort: Bool,
+        includeReasoningEffort: Bool,
         onFirstToken: @Sendable () -> Void,
         onTextChunk: @Sendable (String) async throws -> Void
     ) async throws {
@@ -696,8 +701,11 @@ public final class GeminiTransceiver: @unchecked Sendable {
             payload["temperature"] = 0.1
             payload["max_tokens"] = 1024
         }
-        if includeLowReasoningEffort {
-            payload["reasoning_effort"] = "low"
+        if cfg.usesDMXTerraReasoning {
+            payload["reasoning"] = ["effort": cfg.reasoningEffort.rawValue]
+            payload["reasoning_effort"] = cfg.reasoningEffort.rawValue
+        } else if includeReasoningEffort {
+            payload["reasoning_effort"] = cfg.reasoningEffort.rawValue
         }
 
         let bodyData = try JSONSerialization.data(withJSONObject: payload)
@@ -708,6 +716,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
         request.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = bodyData
 
+        var trace = ActivityTimeline.shared.begin(.apiWait)
+        defer { ActivityTimeline.shared.end(trace) }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw GeminiTransceiverError.invalidEndpoint(url.absoluteString)
@@ -751,6 +761,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
             if let text = delta["content"] as? String, !text.isEmpty {
                 if !didSeeFirstToken {
                     didSeeFirstToken = true
+                    ActivityTimeline.shared.end(trace)
+                    trace = ActivityTimeline.shared.begin(.apiStream)
                     onFirstToken()
                 }
                 try await onTextChunk(text)
@@ -759,6 +771,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
                     if let text = part["text"] as? String, !text.isEmpty {
                         if !didSeeFirstToken {
                             didSeeFirstToken = true
+                            ActivityTimeline.shared.end(trace)
+                            trace = ActivityTimeline.shared.begin(.apiStream)
                             onFirstToken()
                         }
                         try await onTextChunk(text)
@@ -824,6 +838,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
         }
         request.httpBody = bodyData
 
+        var trace = ActivityTimeline.shared.begin(.apiWait)
+        defer { ActivityTimeline.shared.end(trace) }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw GeminiTransceiverError.invalidEndpoint(url.absoluteString)
@@ -864,6 +880,8 @@ public final class GeminiTransceiver: @unchecked Sendable {
                 if let text = part["text"] as? String, !text.isEmpty {
                     if !didSeeFirstToken {
                         didSeeFirstToken = true
+                        ActivityTimeline.shared.end(trace)
+                        trace = ActivityTimeline.shared.begin(.apiStream)
                         onFirstToken()
                     }
                     try await onTextChunk(text)

@@ -13,6 +13,7 @@ let package = Package(
     targets: [
         .target(
             name: "OpenSkydiveCore",
+            resources: [.copy("asr_worker.py")],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),

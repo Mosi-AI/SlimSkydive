@@ -71,6 +71,9 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     private let session: AgentSession
     private var cancellables: Set<AnyCancellable> = []
 
+    private let chatSidebar: ChatSidebar
+    private let chatToggle = NSButton()
+    private var chatWidth: NSLayoutConstraint!
     private let rootEffectView = NSVisualEffectView()
     private let composerScrollView = NSScrollView()
     private let composerDocumentView = ComposerDocumentView()
@@ -93,7 +96,9 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     private let quickModelSegment = NSSegmentedControl()
     private let telemetryBadge = NSTextField(labelWithString: "")
 
-    // Multi-line expandable Answer / Summary Card
+    private static let minimumAnswerHeight: CGFloat = 24
+    private static let maximumAnswerHeight: CGFloat = 88
+
     private let answerCardContainer = NSView()
     private let answerTitleLabel = NSTextField(labelWithString: "💬 回答")
     private let copyAnswerButton = NSButton()
@@ -110,12 +115,29 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     private var permissionPollTimer: Timer?
 
     private let settingsContainer = NSStackView()
+    private let effortPopup = NSPopUpButton()
     private let backendPopup = NSPopUpButton()
     private let baseURLRow = NSStackView()
     private let baseURLField = NSTextField()
     private let modelCombo = NSComboBox()
     private let apiKeyRow = NSStackView()
     private let apiKeyField = NSSecureTextField()
+    private let voiceGate = NSPopUpButton()
+    private let voiceBackend = NSPopUpButton()
+    private let speechLanguage = NSPopUpButton()
+    private let speechChunk = NSPopUpButton()
+    private let speechThreads = NSPopUpButton()
+    private let speechSilence = NSPopUpButton()
+    private let modelProgress = NSProgressIndicator()
+    private let modelStatus = NSTextField(labelWithString: "模型未加载")
+    private let modelRowStatus = NSStackView()
+    private let transcriptCard = PanelTranscriptBubble()
+    private let timeline = ActivityTimelineView()
+    private let traceDetail = NSTextField(wrappingLabelWithString: "")
+    private let pauseTrace = NSButton()
+    private let speechOptions = NSStackView()
+    private let liveModelRow = NSStackView()
+    private let liveKeyRow = NSStackView()
     private let liveModelCombo = NSComboBox()
     private let liveApiKeyField = NSSecureTextField()
 
@@ -125,6 +147,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     private(set) var pinnedScreen: NSScreen?
 
     init(session: AgentSession) {
+        self.chatSidebar = ChatSidebar(session: session)
         self.session = session
         self.panel = FloatingComposerPanel(contentView: rootEffectView)
         super.init()
@@ -171,6 +194,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     func triggerVoiceToggleFromHotKey() {
         if !panel.isVisible {
             panel.orderFront(nil)
+            onPanelVisibility?(true)
         }
         onToggleLiveVoice()
     }
@@ -368,6 +392,10 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
 
         // Collapsible settings drawer (Relay Station / Base URL / Model / API Key)
         let cfg = session.transceiver.currentConfiguration()
+        effortPopup.addItems(withTitles: ReasoningEffort.allCases.map(\.rawValue))
+        effortPopup.target = self
+        effortPopup.action = #selector(onEffortChanged)
+        effortPopup.controlSize = .small
         syncQuickModelSegment(with: cfg)
 
         for mode in BackendMode.allCases {
@@ -409,7 +437,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         apiKeyRow.addArrangedSubview(makeFixedLabel("API Key:"))
         apiKeyRow.addArrangedSubview(apiKeyField)
 
-        let modelRow = NSStackView(views: [makeFixedLabel("文本模型:"), modelCombo, saveBtn])
+        let modelRow = NSStackView(views: [makeFixedLabel("文本模型:"), modelCombo, NSTextField(labelWithString: "推理强度"), effortPopup, saveBtn])
         modelRow.orientation = .horizontal
         modelRow.spacing = 8
 
@@ -429,12 +457,14 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
 
-        let liveModelRow = NSStackView(views: [makeFixedLabel("Live 模型:"), liveModelCombo])
+        liveModelRow.addArrangedSubview(makeFixedLabel("Live 模型:"))
+        liveModelRow.addArrangedSubview(liveModelCombo)
         liveModelRow.orientation = .horizontal
         liveModelRow.spacing = 8
         liveModelRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let liveKeyRow = NSStackView(views: [makeFixedLabel("Live Key:"), liveApiKeyField])
+        liveKeyRow.addArrangedSubview(makeFixedLabel("Live Key:"))
+        liveKeyRow.addArrangedSubview(liveApiKeyField)
         liveKeyRow.orientation = .horizontal
         liveKeyRow.spacing = 8
         liveKeyRow.translatesAutoresizingMaskIntoConstraints = false
@@ -458,7 +488,12 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         let rows: [NSView] = [
             topRow,
             secondRow,
+            buildVoiceSettingsRow(),
+            speechOptions,
+            buildModelStatus(),
+            transcriptCard,
             answerCardContainer,
+            buildTimeline(),
             permissionRow,
             logLabel,
             settingsContainer
@@ -477,6 +512,9 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         composerScrollView.documentView = composerDocumentView
         composerDocumentView.addSubview(mainStack)
         rootEffectView.addSubview(composerScrollView)
+        rootEffectView.addSubview(chatSidebar)
+        chatSidebar.translatesAutoresizingMaskIntoConstraints = false
+        chatWidth = chatSidebar.widthAnchor.constraint(equalToConstant: 310)
 
         let stackWidth = mainStack.widthAnchor.constraint(equalToConstant: Self.preferredWidth - 2 * Self.horizontalInset)
         stackWidthConstraint = stackWidth
@@ -484,13 +522,20 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             composerScrollView.topAnchor.constraint(equalTo: rootEffectView.topAnchor),
             composerScrollView.bottomAnchor.constraint(equalTo: rootEffectView.bottomAnchor),
             composerScrollView.leadingAnchor.constraint(equalTo: rootEffectView.leadingAnchor),
-            composerScrollView.trailingAnchor.constraint(equalTo: rootEffectView.trailingAnchor),
+            composerScrollView.trailingAnchor.constraint(equalTo: chatSidebar.leadingAnchor),
+            chatSidebar.trailingAnchor.constraint(equalTo: rootEffectView.trailingAnchor),
+            chatSidebar.topAnchor.constraint(equalTo: rootEffectView.topAnchor),
+            chatSidebar.bottomAnchor.constraint(equalTo: rootEffectView.bottomAnchor),
+            chatWidth,
             mainStack.topAnchor.constraint(equalTo: composerDocumentView.topAnchor, constant: Self.verticalInset),
             mainStack.leadingAnchor.constraint(equalTo: composerDocumentView.leadingAnchor, constant: Self.horizontalInset),
             stackWidth,
             topRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
             topRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             secondRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            transcriptCard.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            timeline.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            traceDetail.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             answerCardContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             permissionRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             logLabel.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
@@ -504,6 +549,128 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         ])
 
         refreshPermissionBanner()
+        resizePanelToFit()
+    }
+
+    private func buildModelStatus() -> NSView {
+        modelProgress.style = .bar
+        modelProgress.isIndeterminate = false
+        modelProgress.minValue = 0
+        modelProgress.maxValue = 4
+        modelProgress.controlSize = .small
+        modelProgress.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        modelRowStatus.orientation = .horizontal
+        modelRowStatus.spacing = 8
+        modelRowStatus.addArrangedSubview(modelProgress)
+        modelRowStatus.addArrangedSubview(modelStatus)
+        return modelRowStatus
+    }
+
+    private func buildTimeline() -> NSView {
+        let title = NSTextField(labelWithString: "执行时间线")
+        title.font = .systemFont(ofSize: 12, weight: .semibold)
+        let scale = NSTextField(labelWithString: "最近 30 秒 · 每格 250 ms")
+        scale.font = .systemFont(ofSize: 11)
+        scale.textColor = .secondaryLabelColor
+        pauseTrace.title = "暂停"
+        pauseTrace.bezelStyle = .rounded
+        pauseTrace.controlSize = .small
+        pauseTrace.target = self
+        pauseTrace.action = #selector(toggleTrace)
+        let header = NSStackView(views: [title, scale, pauseTrace])
+        header.orientation = .horizontal
+        header.spacing = 9
+        traceDetail.font = .systemFont(ofSize: 11)
+        traceDetail.stringValue = "点击时间格查看同期活动"
+        timeline.onInspect = { [weak self] detail in
+            self?.pauseTrace.title = "继续"
+            self?.traceDetail.stringValue = detail
+            self?.resizePanelToFit()
+        }
+        let group = NSStackView(views: [header, timeline, traceDetail])
+        group.orientation = .vertical
+        group.alignment = .leading
+        group.spacing = 3
+        return group
+    }
+
+    @objc private func toggleTrace() {
+        timeline.frozen.toggle()
+        pauseTrace.title = timeline.frozen ? "继续" : "暂停"
+        traceDetail.stringValue = timeline.frozen ? "已暂停 · 点击时间格查看同期活动" : "点击时间格查看同期活动"
+        resizePanelToFit()
+    }
+
+    private func buildVoiceSettingsRow() -> NSStackView {
+        let settings = VoiceInputSettings()
+        voiceBackend.addItems(withTitles: ["Gemini Live", "本地 Nemotron"])
+        voiceBackend.selectItem(at: settings.local ? 1 : 0)
+        speechLanguage.addItems(withTitles: ["中文", "英语", "自动"])
+        speechLanguage.selectItem(at: VoiceInputSettings.languages.firstIndex(of: settings.language) ?? 0)
+        speechChunk.addItems(withTitles: VoiceInputSettings.chunkSizes.map(String.init))
+        speechChunk.selectItem(withTitle: String(settings.chunkMS))
+        speechThreads.addItems(withTitles: VoiceInputSettings.threadCounts.map(String.init))
+        speechThreads.selectItem(withTitle: String(settings.threads))
+        speechSilence.addItems(withTitles: VoiceInputSettings.silenceIntervals.map(String.init))
+        speechSilence.selectItem(withTitle: String(settings.silenceMS))
+        for control in [voiceBackend, speechLanguage, speechChunk, speechThreads, speechSilence] {
+            control.controlSize = .small
+            control.target = self
+            control.action = #selector(voiceSettingsChanged)
+        }
+        for (title, control) in [("语言", speechLanguage), ("模型分块(ms)", speechChunk), ("线程", speechThreads), ("句末静音(ms)", speechSilence)] {
+            speechOptions.addArrangedSubview(NSTextField(labelWithString: title))
+            speechOptions.addArrangedSubview(control)
+        }
+        speechOptions.orientation = .horizontal
+        speechOptions.spacing = 5
+        setVoiceRowsVisible(local: settings.local)
+        chatToggle.title = "收起对话"
+        chatToggle.bezelStyle = .rounded
+        chatToggle.controlSize = .small
+        chatToggle.target = self
+        chatToggle.action = #selector(toggleChatSidebar)
+        voiceGate.addItems(withTitles: VoiceGateMode.allCases.map(\.rawValue))
+        voiceGate.selectItem(withTitle: session.liveSession.gateMode.rawValue)
+        voiceGate.controlSize = .small
+        voiceGate.target = self
+        voiceGate.action = #selector(voiceGateChanged)
+        let row = NSStackView(views: [NSTextField(labelWithString: "语音输入"), voiceBackend,
+                                     NSTextField(labelWithString: "指令判定"), voiceGate, chatToggle])
+        row.orientation = .horizontal
+        row.spacing = 8
+        return row
+    }
+
+    @objc private func voiceGateChanged() {
+        guard let title = voiceGate.titleOfSelectedItem, let mode = VoiceGateMode(rawValue: title) else { return }
+        VoiceGateMode.saved = mode
+        session.liveSession.gateMode = mode
+    }
+
+    @objc private func toggleChatSidebar() {
+        chatSidebar.isHidden.toggle()
+        chatToggle.title = chatSidebar.isHidden ? "展开对话" : "收起对话"
+        resizePanelToFit()
+    }
+
+    private func setVoiceRowsVisible(local: Bool) {
+        liveModelRow.isHidden = local
+        liveKeyRow.isHidden = local
+        speechOptions.isHidden = !local
+        modelRowStatus.isHidden = !local
+    }
+
+    @objc private func voiceSettingsChanged() {
+        var settings = VoiceInputSettings()
+        settings.local = voiceBackend.indexOfSelectedItem == 1
+        settings.language = VoiceInputSettings.languages[speechLanguage.indexOfSelectedItem]
+        settings.chunkMS = VoiceInputSettings.chunkSizes[speechChunk.indexOfSelectedItem]
+        settings.threads = VoiceInputSettings.threadCounts[speechThreads.indexOfSelectedItem]
+        settings.silenceMS = VoiceInputSettings.silenceIntervals[speechSilence.indexOfSelectedItem]
+        settings.save()
+        setVoiceRowsVisible(local: settings.local)
+        session.restartActiveVoiceInput()
         resizePanelToFit()
     }
 
@@ -565,19 +732,19 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         ]
         answerScrollView.documentView = answerTextView
 
-        let heightConstraint = answerScrollView.heightAnchor.constraint(equalToConstant: 56)
+        let heightConstraint = answerScrollView.heightAnchor.constraint(equalToConstant: Self.minimumAnswerHeight)
         self.answerScrollHeightConstraint = heightConstraint
 
         let cardStack = NSStackView(views: [headerRow, answerScrollView])
         cardStack.orientation = .vertical
         cardStack.alignment = .leading
-        cardStack.spacing = 5
+        cardStack.spacing = 3
         cardStack.translatesAutoresizingMaskIntoConstraints = false
 
         answerCardContainer.addSubview(cardStack)
         NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(equalTo: answerCardContainer.topAnchor, constant: 8),
-            cardStack.bottomAnchor.constraint(equalTo: answerCardContainer.bottomAnchor, constant: -8),
+            cardStack.topAnchor.constraint(equalTo: answerCardContainer.topAnchor, constant: 5),
+            cardStack.bottomAnchor.constraint(equalTo: answerCardContainer.bottomAnchor, constant: -5),
             cardStack.leadingAnchor.constraint(equalTo: answerCardContainer.leadingAnchor, constant: Self.answerInset),
             cardStack.trailingAnchor.constraint(equalTo: answerCardContainer.trailingAnchor, constant: -Self.answerInset),
             headerRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor),
@@ -632,9 +799,9 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         if let layoutMgr = answerTextView.layoutManager, let container = answerTextView.textContainer {
             layoutMgr.ensureLayout(for: container)
             let usedHeight = ceil(layoutMgr.usedRect(for: container).height) + 8
-            answerScrollHeightConstraint?.constant = min(max(usedHeight, 34), 360)
+            answerScrollHeightConstraint?.constant = min(max(usedHeight, Self.minimumAnswerHeight), Self.maximumAnswerHeight)
         } else {
-            answerScrollHeightConstraint?.constant = 72
+            answerScrollHeightConstraint?.constant = Self.minimumAnswerHeight
         }
 
     }
@@ -659,6 +826,8 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
     }
 
     private func syncQuickModelSegment(with cfg: GeminiConfiguration) {
+        effortPopup.selectItem(withTitle: cfg.reasoningEffort.rawValue)
+        effortPopup.isEnabled = cfg.supportsOpenAIReasoning
         if let idx = Self.quickPresetModels.firstIndex(where: { item in
             item.model.caseInsensitiveCompare(cfg.model) == .orderedSame
                 && (item.forceOfficialGemini == (cfg.backend == .geminiAPI))
@@ -771,17 +940,28 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             }
             .store(in: &cancellables)
 
-        session.liveSession.$liveUserTranscript
+        let voice = session.liveSession
+        voice.$loadStage.combineLatest(voice.$loadMessage, voice.$state)
             .receive(on: RunLoop.main)
-            .sink { [weak self] text in
-                guard let self, self.session.liveSession.isActive else { return }
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    // Show live recognized speech right inside the input placeholder / status when not mid-step
-                    if !self.isRunningTask {
-                        self.statusLabel.stringValue = "🗣️ 识别到: \(trimmed)"
-                    }
+            .sink { [weak self] stage, message, state in
+                guard let self else { return }
+                self.modelProgress.doubleValue = Double(stage)
+                if case .failed(let reason) = state {
+                    self.modelStatus.stringValue = "语音启动失败"
+                    self.modelStatus.toolTip = reason
+                } else {
+                    self.modelStatus.stringValue = "\(stage)/4 · \(message)"
+                    self.modelStatus.toolTip = nil
                 }
+            }
+            .store(in: &cancellables)
+
+        voice.$liveUserTranscript.combineLatest(voice.$finalTranscript, voice.$state, voice.$isMicMuted)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] partial, final, state, muted in
+                guard let self else { return }
+                self.transcriptCard.update(partial: partial, final: final, state: state, muted: muted)
+                self.resizePanelToFit()
             }
             .store(in: &cancellables)
 
@@ -929,18 +1109,24 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         updatingLayout = true
         defer { updatingLayout = false }
         let available = visibleFrame?.insetBy(dx: Self.screenMargin, dy: Self.screenMargin)
-        let width = min(Self.preferredWidth, available?.width ?? Self.preferredWidth)
-        let stackWidth = max(1, width - 2 * Self.horizontalInset)
+        let space = available?.width ?? 970
+        let side = chatSidebar.isHidden ? 0 : min(310, floor(space * 0.32))
+        chatWidth.constant = side
+        let width = min(Self.preferredWidth + side, space)
+        let mainWidth = width - side
+        let documentWidth = max(mainWidth, min(Self.preferredWidth, space))
+        composerScrollView.hasHorizontalScroller = documentWidth > mainWidth
+        let stackWidth = max(1, documentWidth - 2 * Self.horizontalInset)
         stackWidthConstraint.constant = stackWidth
         if !answerCardContainer.isHidden { resizeAnswer(to: stackWidth) }
 
         var contentHeight = max(84, ceil(mainStack.fittingSize.height) + 2 * Self.verticalInset)
         let preferredHeight = userResized ? panel.frame.height : max(Self.preferredMinimumHeight, contentHeight)
         let height = min(preferredHeight, available?.height ?? preferredHeight)
-        // Let the answer use the extra height the user creates by dragging.
+        // Shrink the preview when needed in a manually resized panel.
         if userResized, !answerCardContainer.isHidden, let answerScrollHeightConstraint {
             let otherContentHeight = contentHeight - answerScrollHeightConstraint.constant
-            answerScrollHeightConstraint.constant = max(34, height - otherContentHeight)
+            answerScrollHeightConstraint.constant = min(answerScrollHeightConstraint.constant, max(Self.minimumAnswerHeight, height - otherContentHeight))
             contentHeight = max(84, ceil(mainStack.fittingSize.height) + 2 * Self.verticalInset)
         }
         let oldFrame = panel.frame
@@ -952,7 +1138,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             frame.origin.x = min(max(frame.minX, available.minX), available.maxX - width)
             frame.origin.y = min(max(frame.minY, available.minY), available.maxY - height)
         }
-        composerDocumentView.setFrameSize(NSSize(width: width, height: contentHeight))
+        composerDocumentView.setFrameSize(NSSize(width: documentWidth, height: contentHeight))
         if !panel.inLiveResize, frame != oldFrame { panel.setFrame(frame, display: true) }
         rootEffectView.layoutSubtreeIfNeeded()
     }
@@ -1040,6 +1226,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         )
         session.transceiver.updateConfiguration(cfg)
         session.warmUp()
+        syncQuickModelSegment(with: cfg)
         DiagnosticLog.info("Quick-switched model via HUD pill -> \(preset.model) (backend=\(cfg.backend.rawValue))")
         if !isRunningTask {
             statusLabel.stringValue = "已切换模型 → \(preset.model)"
@@ -1060,6 +1247,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
             lockAndActivateTargetDisplay(preserveExistingLock: !session.conversationHistory.isEmpty)
             panel.setFrame(savedFrame, display: false)
             panel.orderFront(nil)
+            onPanelVisibility?(true)
             session.toggleLiveVoiceSession()
         }
     }
@@ -1113,6 +1301,13 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         PermissionHelper.resetTCCAndRelaunch()
     }
 
+    @objc private func onEffortChanged() {
+        guard let title = effortPopup.titleOfSelectedItem, let effort = ReasoningEffort(rawValue: title) else { return }
+        var cfg = session.transceiver.currentConfiguration()
+        cfg.saveReasoningEffort(effort)
+        session.transceiver.updateConfiguration(cfg)
+    }
+
     @objc private func onBackendChanged() {
         resizePanelToFit()
     }
@@ -1147,6 +1342,8 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         restoreTargetAppFocus()
     }
 
+    var onPanelVisibility: ((Bool) -> Void)?
+
     func hidePanel() {
         if session.taskMode == .guide {
             session.stop()
@@ -1155,6 +1352,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         }
         panel.resignKey()
         panel.orderOut(nil)
+        onPanelVisibility?(false)
     }
 
     @objc private func onSaveSettings() {
@@ -1251,6 +1449,7 @@ final class FloatingComposerController: NSObject, NSTextFieldDelegate, NSWindowD
         // Re-assert exact saved screen coordinates so macOS display-focus switch never moves the panel!
         panel.setFrame(savedFrame, display: false)
         panel.orderFront(nil)
+        onPanelVisibility?(true)
         if continuing {
             session.continueGuidance()
         } else {

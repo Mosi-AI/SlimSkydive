@@ -295,6 +295,8 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
         qualityOverride: Double? = nil,
         virtualCursorPoint: CGPoint? = nil
     ) async throws -> CapturedFrame {
+        let trace = ActivityTimeline.shared.begin(.screenshot)
+        defer { ActivityTimeline.shared.end(trace) }
         let desiredDisplayID = effectiveTargetDisplayID()
         // An in-flight warm-up may have started on another screen before the user chose a target.
         try await start(preferredDisplayID: desiredDisplayID)
@@ -398,6 +400,8 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
 
     /// Strict, display-specific snapshots. A missing selected display must never fall back to another one.
     static func workspaceFrames(_ workspace: DisplayWorkspace, active: Int, pointer: CGPoint) async throws -> (CapturedFrame, CapturedFrame) {
+        let trace = ActivityTimeline.shared.begin(.screenshot)
+        defer { ActivityTimeline.shared.end(trace) }
         try workspace.validate()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let excluded = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
@@ -444,7 +448,7 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
 
     /// Composites a clear high-contrast pointer arrow at `cursorNormalized` (matching Skydive's `compositeVideoCursor`)
     /// and encodes directly to in-memory JPEG.
-    private static func encodeWithCursor(
+    static func encodeWithCursor(
         image: CGImage,
         targetWidth: Int? = nil,
         targetHeight: Int? = nil,
@@ -527,14 +531,25 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
         ctx.restoreGState()
     }
 
-    /// Draws clean, unobtrusive `100..900` edge ruler ticks ONLY along the 4 outer margins (6px notch + small label).
-    /// Zero lines are drawn across the interior screen content — keeping webpage text 100% clean and cutting JPEG size by ~55%!
+    /// Full-image guides at each normalized hundred; finer ticks stay on the margins.
     private static func drawCoordinateReferenceGrid(in ctx: CGContext, width: Int, height: Int) {
-        guard width >= 240, height >= 240 else { return }
         ctx.saveGState()
+        defer { ctx.restoreGState() }
         let wf = CGFloat(width)
         let hf = CGFloat(height)
+        ctx.setLineWidth(1)
+        ctx.setStrokeColor(CGColor(red: 0.02, green: 0.65, blue: 0.85, alpha: 0.65))
+        for index in 1...9 {
+            let x = wf * CGFloat(index) / 10
+            let y = hf - hf * CGFloat(index) / 10
+            ctx.move(to: CGPoint(x: x, y: 0))
+            ctx.addLine(to: CGPoint(x: x, y: hf))
+            ctx.move(to: CGPoint(x: 0, y: y))
+            ctx.addLine(to: CGPoint(x: wf, y: y))
+        }
+        ctx.strokePath()
 
+        guard width >= 240, height >= 240 else { return }
         ctx.setLineWidth(1.5)
         ctx.setStrokeColor(CGColor(red: 0.05, green: 0.9, blue: 1.0, alpha: 0.85))
         for tick in stride(from: 50, through: 950, by: 50) {
@@ -588,7 +603,6 @@ public final class ScreenStream: NSObject, @unchecked Sendable {
             drawTag("\(tick)", centerX: wf - 15, centerY: yFromBottom)
         }
 
-        ctx.restoreGState()
     }
 }
 
@@ -614,6 +628,7 @@ extension ScreenStream: SCStreamOutput, SCStreamDelegate {
             guard self.stream === stream else { return }
             slot.pixelBuffer = pixelBuffer
             slot.timestampMs = ts
+            ActivityTimeline.shared.mark(.screenPrefetch)
         }
     }
 

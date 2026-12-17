@@ -161,12 +161,15 @@ public enum AccessibilityInspector {
         focusNormalized: (x: Double, y: Double)? = nil,
         maxElements: Int = 44,
         timeBudgetMs: Double = 95.0,
-        requireTargetDisplay: Bool = false
+        requireTargetDisplay: Bool = false,
+        onInspected: (() -> Void)? = nil
     ) -> String {
         guard AXIsProcessTrusted() else {
             return "[AX Inspect unavailable: Accessibility permission not granted]"
         }
 
+        let trace = ActivityTimeline.shared.begin(.accessibility)
+        defer { ActivityTimeline.shared.end(trace) }
         let start = ContinuousClock.now
         let displayBounds = mapper.cgDisplayBounds
         let targetInfo = topmostWindow(in: displayBounds)
@@ -231,6 +234,7 @@ public enum AccessibilityInspector {
             }
         }
 
+        onInspected?()
         guard !collected.isEmpty else {
             return "[AX Inspect (\(appName)): 0 interactive elements exposed — use visual coordinates]"
         }

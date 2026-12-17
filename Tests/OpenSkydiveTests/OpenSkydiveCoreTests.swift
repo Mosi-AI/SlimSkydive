@@ -1,10 +1,34 @@
 import CoreGraphics
+import ImageIO
 import Foundation
 import Testing
 @testable import OpenSkydiveCore
 
 @Suite("OpenSkydiveCore Tests")
 struct OpenSkydiveCoreTests {
+
+    @Test(arguments: [(1280, 720), (360, 640), (640, 200)])
+    func jpegContainsNineGuidesPerAxis(size: (Int, Int)) throws {
+        let (w, h) = size
+        let context = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let jpeg = try ScreenStream.encodeWithCursor(image: #require(context.makeImage()),
+            cursorNormalized: (0, 0), quality: 0.62, showPointer: false)
+        let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        context.draw(decoded, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        // Sample across clear interior regions, away from labels and intersections.
+        for tick in 1...9 {
+            let x = w * tick / 10, y = h * tick / 10
+            #expect((-1...1).contains { pixels[(h / 4) * w + x + $0] < 238 })
+            #expect((-1...1).contains { pixels[(y + $0) * w + w / 4] < 238 })
+            #expect(pixels[(h / 4) * w + x + w / 20] > 245)
+            #expect(pixels[(y + h / 20) * w + w / 4] > 245)
+        }
+    }
 
     @Test("CoordinateMapper maps 0..1000 normalized coordinates accurately")
     func coordinateMapping() {

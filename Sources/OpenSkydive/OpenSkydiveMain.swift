@@ -6,6 +6,7 @@ import OpenSkydiveCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = AgentSession()
     private var composerController: FloatingComposerController?
+    private var transcriptBubble: TranscriptBubble?
     private var overlayController: OverlayCanvasController?
     private var annotationCanvas: ScreenAnnotationCanvas?
     private var statusItem: NSStatusItem?
@@ -38,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         setupVirtualCursorOverlay()
         setupFloatingPanel()
+        transcriptBubble = TranscriptBubble(voice: session.liveSession)
+        composerController?.onPanelVisibility = { [weak self] visible in self?.transcriptBubble?.setComposerVisible(visible) }
         setupStatusItem()
 
         // Register Option+Space (launcher) and Option+V (hands-free voice toggle) global shortcuts
@@ -75,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "显示 / 隐藏面板 (⌥Space)", action: #selector(togglePanelAction), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "🎙️ 开启 / 关闭 Gemini Live 语音", action: #selector(toggleLiveAction), keyEquivalent: "l"))
+        menu.addItem(NSMenuItem(title: "🎙️ 开启 / 关闭语音输入", action: #selector(toggleLiveAction), keyEquivalent: "l"))
         menu.addItem(NSMenuItem(title: "急停当前任务", action: #selector(stopTaskAction), keyEquivalent: "."))
         menu.addItem(NSMenuItem(title: "清除屏幕批注", action: #selector(clearAnnotationsAction), keyEquivalent: ""))
         let workspace = menu.addItem(withTitle: "选择工作区", action: nil, keyEquivalent: "")
@@ -90,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func layoutChanged() {
+        transcriptBubble?.displayLayoutChanged()
         session.clearAnnotations()
         session.validateWorkspace()
         guard let controller = composerController else { return }
@@ -155,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             controller.panel.orderFront(nil)
         }
+        transcriptBubble?.setComposerVisible(true)
     }
 
     @objc private func togglePanelAction() {

@@ -21,12 +21,17 @@ public final class GeminiLiveSession: ObservableObject {
 
     @Published public private(set) var state: GeminiLiveState = .disconnected
     @Published public private(set) var liveUserTranscript: String = ""
+    @Published public private(set) var finalTranscript = ""
+    @Published public private(set) var loadStage = 0
+    @Published public private(set) var loadMessage = "模型未加载"
     @Published public private(set) var micLevel: Float = 0.0
     @Published public private(set) var isMicMuted: Bool = false
     @Published public private(set) var hasMicrophoneDevice: Bool = (LiveAudioEngine.detectedMicrophoneName() != nil)
 
     public let audioEngine = LiveAudioEngine()
 
+    private var localRecognizer: LocalSpeechRecognizer?
+    private var sessionID = UUID()
     private var urlSession: URLSession?
     private var webSocketTask: URLSessionWebSocketTask?
     private var sendContinuation: AsyncStream<String>.Continuation?
@@ -34,6 +39,13 @@ public final class GeminiLiveSession: ObservableObject {
     private var receiverTask: Task<Void, Never>?
     private var commitDebounceTask: Task<Void, Never>?
     private var pendingUtteranceBuffer: String = ""
+
+    public var gateMode: VoiceGateMode = .hardCode {
+        didSet { if oldValue != gateMode { cancelGateDecisions() } }
+    }
+    var decideWithJev: (String) async throws -> Bool = JevVoiceGate.decide
+    private var pendingDecisions: [String] = []
+    private var decisionTask: Task<Void, Never>?
 
     var onSpeechStarted: (() -> Void)?
     /// Fired when a complete spoken user command is recognized and ready for silent multi-step execution.
@@ -55,13 +67,6 @@ public final class GeminiLiveSession: ObservableObject {
                 if available {
                     self.log("🎤 已接入麦克风: \(name ?? "Audio Input")")
                 }
-            }
-        }
-        self.audioEngine.onMicPCMChunk = { [weak self] pcm16k in
-            let b64 = pcm16k.base64EncodedString()
-            let json = #"{"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":""# + b64 + #""}}}"#
-            Task { @MainActor [weak self] in
-                self?.enqueueOutboundJSON(json)
             }
         }
     }
@@ -90,6 +95,11 @@ public final class GeminiLiveSession: ObservableObject {
         audioEngine.isMuted = isMicMuted
         if isMicMuted {
             micLevel = 0
+            localRecognizer?.discardUtterance()
+            if localRecognizer != nil {
+                pendingUtteranceBuffer = ""
+                liveUserTranscript = ""
+            }
         }
     }
 
@@ -97,8 +107,27 @@ public final class GeminiLiveSession: ObservableObject {
     public func start(apiKey: String, model: String, baseURL: String = "") async {
         stop()
 
+        liveUserTranscript = ""
+        let settings = VoiceInputSettings()
+        let id = sessionID
+        state = .connecting
+        audioEngine.onCaptureRecovery = { [weak self] exhausted in
+            guard let self, self.sessionID == id else { return }
+            if exhausted {
+                self.state = .failed(message: "麦克风持续没有返回音频。请检查系统声音输入设备或重新连接耳机，再开启语音。")
+                self.stop()
+            } else {
+                if settings.local {
+                    self.loadMessage = "麦克风断流 · 正在重新连接"
+                    self.localRecognizer?.discardUtterance()
+                    self.pendingUtteranceBuffer = ""
+                    self.liveUserTranscript = ""
+                }
+                self.log("麦克风断流，正在恢复采集")
+            }
+        }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
+        guard settings.local || !trimmedKey.isEmpty else {
             state = .failed(message: "未配置 GEMINI_API_KEY。请点击 ⚙️ 填入 Google 官方 Gemini Key（或写入 .env）。")
             return
         }
@@ -109,6 +138,7 @@ public final class GeminiLiveSession: ObservableObject {
         }
 
         let micGranted = await LiveAudioEngine.requestMicrophonePermission()
+        guard id == sessionID else { return }
         guard micGranted else {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
                 NSWorkspace.shared.open(url)
@@ -117,14 +147,61 @@ public final class GeminiLiveSession: ObservableObject {
             return
         }
 
+        if settings.local {
+            loadMessage = "正在启动本地识别进程"
+            let recognizer = LocalSpeechRecognizer()
+            localRecognizer = recognizer
+            recognizer.onEvent = { [weak self] event in
+                guard let self, self.sessionID == id else { return }
+                switch event.kind {
+                case "loading":
+                    self.loadStage = event.stage ?? 0
+                    self.loadMessage = event.text
+                case "ready":
+                    self.loadStage = 4
+                    self.loadMessage = "模型已就绪 · 等待麦克风音频"
+                    self.beginListening()
+                case "partial", "final":
+                    guard !self.isMicMuted else { return }
+                    if self.pendingUtteranceBuffer.isEmpty { self.onSpeechStarted?() }
+                    self.pendingUtteranceBuffer = event.text
+                    self.liveUserTranscript = Self.normalizeChineseSpacing(event.text)
+                    if event.kind == "final" { self.commitPendingUtteranceNow() }
+                default: break
+                }
+            }
+            recognizer.onFailure = { [weak self] message in
+                guard let self, self.sessionID == id else { return }
+                self.state = .failed(message: message)
+                self.stop()
+            }
+            audioEngine.onMicPCMChunk = { [weak self] pcm in
+                DispatchQueue.main.async {
+                    guard let self, self.sessionID == id, !self.isMicMuted else { return }
+                    if self.loadMessage != "模型已就绪 · 正在接收麦克风音频" {
+                        self.loadMessage = "模型已就绪 · 正在接收麦克风音频"
+                        DiagnosticLog.info("LocalASR: receiving microphone PCM")
+                    }
+                    self.localRecognizer?.send(pcm)
+                }
+            }
+            do { try recognizer.start(settings) }
+            catch { state = .failed(message: error.localizedDescription); stop() }
+            return
+        }
+        self.audioEngine.onMicPCMChunk = { [weak self] pcm16k in
+            let b64 = pcm16k.base64EncodedString()
+            let json = #"{"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":""# + b64 + #""}}}"#
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionID == id else { return }
+                self.enqueueOutboundJSON(json)
+            }
+        }
+
         guard let wsURL = Self.resolveLiveWebSocketURL(baseURL: baseURL) else {
             state = .failed(message: "无效的语音流 WebSocket 地址")
             return
         }
-
-        state = .connecting
-        liveUserTranscript = ""
-        pendingUtteranceBuffer = ""
 
         let normalizedModel = model.hasPrefix("models/") ? model : "models/\(model)"
         DiagnosticLog.info("Silent VoiceCommandListener connecting -> \(wsURL.host ?? "googleapis") (model=\(normalizedModel))")
@@ -165,6 +242,13 @@ public final class GeminiLiveSession: ObservableObject {
     }
 
     public func stop() {
+        cancelGateDecisions()
+        sessionID = UUID()
+        localRecognizer?.stop()
+        localRecognizer = nil
+        loadStage = 0
+        loadMessage = "模型未加载"
+        liveUserTranscript = ""
         commitDebounceTask?.cancel()
         commitDebounceTask = nil
         pendingUtteranceBuffer = ""
@@ -252,6 +336,7 @@ public final class GeminiLiveSession: ObservableObject {
                 guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                     continue
                 }
+                guard webSocketTask === ws, !Task.isCancelled else { return }
                 handleInboundObject(root, modelLabel: modelLabel)
             }
         } catch {
@@ -264,17 +349,7 @@ public final class GeminiLiveSession: ObservableObject {
 
     private func handleInboundObject(_ root: [String: Any], modelLabel: String) {
         if root["setupComplete"] != nil {
-            do {
-                let micStarted = try audioEngine.start()
-                hasMicrophoneDevice = micStarted
-                audioEngine.isMuted = isMicMuted
-            } catch {
-                state = .failed(message: error.localizedDescription)
-                stop()
-                return
-            }
-            state = .listening
-            log("🎙️ 静默语音发令已开启（只听不说 · 说完自动交给视觉模型连续执行）")
+            beginListening()
             return
         }
 
@@ -285,8 +360,9 @@ public final class GeminiLiveSession: ObservableObject {
         if let inTr = sc["inputTranscription"] as? [String: Any],
            let userPiece = inTr["text"] as? String,
            !userPiece.isEmpty {
+            ActivityTimeline.shared.mark(.cloudTranscript)
             // Immediately drop foreign-script hallucination chunks (Japanese/Korean/Vietnamese from music crosstalk)
-            if Self.containsDisallowedForeignScript(userPiece) {
+            if gateMode == .hardCode && Self.containsDisallowedForeignScript(userPiece) {
                 DiagnosticLog.info("Dropping foreign-script ASR hallucination chunk: '\(userPiece)'")
                 return
             }
@@ -302,10 +378,24 @@ public final class GeminiLiveSession: ObservableObject {
         // Only force-commit on `turnComplete` if the buffer doesn't look like a dangling half-sentence prefix!
         if (sc["turnComplete"] as? Bool) == true, !pendingUtteranceBuffer.isEmpty {
             let preview = Self.normalizeChineseSpacing(pendingUtteranceBuffer)
-            if !Self.looksLikeIncompletePrefix(preview) {
+            if gateMode == .jev || !Self.looksLikeIncompletePrefix(preview) {
                 commitPendingUtteranceNow()
             }
         }
+    }
+
+    private func beginListening() {
+        do {
+            let micStarted = try audioEngine.start()
+            hasMicrophoneDevice = micStarted
+            audioEngine.isMuted = isMicMuted
+        } catch {
+            state = .failed(message: error.localizedDescription)
+            stop()
+            return
+        }
+        state = .listening
+        log("🎙️ 静默语音发令已开启（只听不说 · 说完自动交给视觉模型连续执行）")
     }
 
     static func commitDelayMs(_ preview: String) -> UInt64 {
@@ -331,24 +421,69 @@ public final class GeminiLiveSession: ObservableObject {
 
         let raw = pendingUtteranceBuffer
         pendingUtteranceBuffer = ""
+        commitFinalTranscript(raw)
+    }
+
+    func commitFinalTranscript(_ raw: String) {
         let cleaned = Self.normalizeChineseSpacing(raw)
         guard !cleaned.isEmpty else { return }
+        finalTranscript = cleaned
+        liveUserTranscript = ""
 
         // Check for quick voice emergency stop commands ("停", "停止", "停一下", "别点了")
         if Self.isStopCommand(cleaned) {
-            liveUserTranscript = "🛑 \(cleaned)"
             log("🛑 语音急停指令: \(cleaned)")
+            cancelGateDecisions()
             onVoiceStopRequested?()
+            return
+        }
+
+        if gateMode == .jev {
+            enqueueGateDecision(cleaned)
             return
         }
 
         // Filter out 1-char ambient noise / filler syllables ("嗯", "啊", "哦", single punctuation)
         guard !Self.looksLikeIncompletePrefix(cleaned), Self.isMeaningfulVoiceCommand(cleaned) else {
-            DiagnosticLog.info("Ignoring short/noise utterance: '\(cleaned)'")
+            log("语音已定稿，未提交任务：未识别为完整的指令或提问。")
             return
         }
 
-        liveUserTranscript = cleaned
+        submitTranscript(cleaned)
+    }
+
+    private func cancelGateDecisions() {
+        decisionTask?.cancel()
+        decisionTask = nil
+        pendingDecisions.removeAll()
+    }
+
+    private func enqueueGateDecision(_ text: String) {
+        pendingDecisions.append(text)
+        guard decisionTask == nil else { return }
+        decisionTask = Task {
+            while !Task.isCancelled && !pendingDecisions.isEmpty {
+                let next = pendingDecisions.removeFirst()
+                log("Jev 正在判断语音指令")
+                do {
+                    let allowed = try await decideWithJev(next)
+                    guard !Task.isCancelled else { return }
+                    if allowed {
+                        log("Jev 判定为 true，提交任务")
+                        submitTranscript(next)
+                    } else {
+                        log("Jev 判定为 false，未提交任务")
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    log("Jev 判定失败，未提交任务：\(error.localizedDescription)")
+                }
+            }
+            if !Task.isCancelled { decisionTask = nil }
+        }
+    }
+
+    private func submitTranscript(_ cleaned: String) {
         log("🗣️ 语音下达指令: \(cleaned)")
         onVoiceCommandCommitted?(cleaned)
     }
@@ -448,10 +583,19 @@ public final class GeminiLiveSession: ObservableObject {
 
         let hanCount = stripped.unicodeScalars.filter(isCJKScalar).count
         if hanCount == 0 {
-            // Pure English without Chinese: only accept if it begins with an explicit desktop command verb
-            let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let allowedEnglishPrefixes = ["open ", "click ", "scroll ", "search ", "play ", "go to "]
-            return allowedEnglishPrefixes.contains(where: { lower.hasPrefix($0) })
+            // Ignore hesitation words for classification; submit the original transcript verbatim.
+            let words = text.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "’" }
+            let request = words.drop { ["ok", "okay", "um", "uh", "hey", "please"].contains($0) }
+            guard let first = request.first, request.count >= 2 else { return false }
+            if ["open", "click", "scroll", "search", "play"].contains(first) { return true }
+            if request.starts(with: ["go", "to"]) { return request.count > 2 }
+            if ["what", "what's", "what’s", "where", "which", "why", "how", "when", "who"].contains(first) {
+                return true
+            }
+            if ["can", "could", "would", "will", "do", "did", "have", "are"].contains(first) {
+                return request.dropFirst().first == "you" && request.count > 2
+            }
+            return false
         }
         return stripped.count >= 3 || isShortCommand(stripped)
     }
