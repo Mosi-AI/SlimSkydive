@@ -519,3 +519,30 @@ def test_launch_verification_requires_real_foreground(tmp_path, monkeypatch):
         await rt.aclose()
 
     asyncio.run(run())
+
+
+def test_quit_issues_one_request_without_model_retry(tmp_path):
+    from slimskydive.types import ActionResult
+    from slimskydive.actions.executor import CallbackExecutor
+
+    async def run():
+        cfg = AppConfig()
+        cfg.context.runs_dir = str(tmp_path)
+        cfg.agent.auto_capture_screen = cfg.agent.dry_run = False
+        model = _EarlyActionMockLLM("noop", 'done "ok"')
+        sent = []
+
+        async def execute(cmd, frame):
+            sent.append(cmd.verb)
+            return ActionResult(command=cmd, ok=len(sent) == 1, simulated=False)
+
+        rt = DesktopRuntime(cfg, llm=model, asr=MockASR(), executor=CallbackExecutor(execute))
+        first = await rt.submit_text("关闭时钟", source="voice")
+        second = await rt.submit_text("关闭日历", source="text")
+        assert first["steps"][0]["verification"] == "quit_app_event_sent"
+        assert second["status"] == "error"
+        assert sent == ["quit_app", "quit_app"]
+        assert not model.fast_messages and not model.reflect_calls
+        await rt.aclose()
+
+    asyncio.run(run())

@@ -214,6 +214,15 @@ class CallbackExecutor:
 _LAUNCH_BUNDLES = {
     "Calculator": "com.apple.calculator",
     "Clock": "com.apple.clock",
+    "Calendar": "com.apple.iCal",
+    "Notes": "com.apple.Notes",
+    "Reminders": "com.apple.reminders",
+    "Mail": "com.apple.mail",
+    "Music": "com.apple.Music",
+    "Preview": "com.apple.Preview",
+    "TextEdit": "com.apple.TextEdit",
+    "WeChat": "com.tencent.xinWeChat",
+    "Visual Studio Code": "com.microsoft.VSCode",
     "Dictionary": "com.apple.Dictionary",
     "Activity Monitor": "com.apple.ActivityMonitor",
     "System Settings": "com.apple.systempreferences",
@@ -315,6 +324,11 @@ class MacOSExecutor:
                 ms = max(0, min(2_000, int(cmd.args.get("ms", 200))))
                 await asyncio.sleep(ms / 1000.0)
                 return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0)
+            if verb == "quit_app":
+                from .browser_macos import quit_frontmost
+                name = cmd.args["text"]
+                await asyncio.to_thread(quit_frontmost, name, _LAUNCH_BUNDLES[name])
+                return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000)
             if verb == "browser":
                 from .browser_macos import execute
                 await asyncio.to_thread(execute, cmd.args["text"], cmd.args["pid"],

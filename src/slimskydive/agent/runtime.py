@@ -25,7 +25,7 @@ from ..actions.executor import (
     capture_macos_screen,
     check_macos_permissions,
 )
-from ..actions.parser import LineActionParser, match_app_launch, match_direct_voice_command, match_instant_clear, match_instant_partial_prep, parse_action_line
+from ..actions.parser import LineActionParser, match_app_launch, match_app_quit, match_direct_voice_command, match_instant_clear, match_instant_partial_prep, parse_action_line
 from ..audio.asr import FastASR, make_asr
 from ..audio.vad import StreamingVAD, make_vad
 from ..config import AppConfig
@@ -460,7 +460,7 @@ class DesktopRuntime:
         self._pending_partial_text = None
         direct = match_direct_voice_command(goal) if source == "voice" else None
         if source in {"text", "ws_text"}:
-            direct = match_app_launch(goal)
+            direct = match_app_launch(goal) or match_app_quit(goal)
         if direct and is_page_back(goal) and not self.cfg.agent.dry_run:
             direct = None  # Never send Cmd+[ to an unrelated foreground app.
         if direct and direct.raw.lower() in self._early_instant_history:
@@ -760,7 +760,7 @@ class DesktopRuntime:
             await self._emit("task.started", goal=goal, source=source)
 
         # Capture/prepare initial screenshot for this turn
-        if instant_clear or (direct and direct.verb in ("open_app", "press", "hotkey", "browser")):
+        if instant_clear or (direct and direct.verb in ("open_app", "press", "hotkey", "browser", "quit_app")):
             initial_frame = None
         elif proactive_watch and watch_frame is not None:
             compact = self._downscale_frame(watch_frame, self.cfg.agent.watch_max_edge)
@@ -1186,20 +1186,20 @@ class DesktopRuntime:
                 fast_escalated = any(r.command.verb == "escalate" for r in step_results)
                 if had_gui_action:
                     any_gui_executed_in_task = True
-                # A single explicit browser event must never turn into a second
-                # model-generated close, navigation or scroll. Record dispatch only.
-                if (step == 1 and isinstance(direct, BrowserCommand) and len(step_results) == 1
+                # Don't repeat a local shortcut via vision, even on focus mismatch.
+                one_shot = isinstance(direct, BrowserCommand) or (direct and direct.verb == "quit_app")
+                if (step == 1 and one_shot and len(step_results) == 1
                         and not step_results[0].simulated and not self.cfg.agent.dry_run):
                     result = step_results[0]
                     self._last_reflection = None
                     all_steps.append({
                         "step": step, "fast_ttft_ms": None, "fast_usage": {},
                         "actions": [result.to_dict()], "reflection": None,
-                        "verification": "browser_event_sent" if result.ok else "browser_event_failed",
+                        "verification": f"{direct.verb}_event_{'sent' if result.ok else 'failed'}",
                     })
                     final_status = "completed" if result.ok else "error"
                     if not result.ok:
-                        await self._emit("error", stage="browser", message=result.error or "Browser unavailable")
+                        await self._emit("error", stage=direct.verb, message=result.error or "Target unavailable")
                     break
                 # For a standalone launch, macOS can prove the requested end state.
                 # Never infer success from a zero exit status alone.

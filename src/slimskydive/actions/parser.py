@@ -425,6 +425,32 @@ _LAUNCH_NAMES = {
 }
 
 
+_QUIT_NAMES = {
+    **_LAUNCH_NAMES,
+    "日历": "Calendar", "calendar": "Calendar",
+    "备忘录": "Notes", "notes": "Notes",
+    "提醒事项": "Reminders", "reminders": "Reminders",
+    "邮件": "Mail", "mail": "Mail",
+    "音乐": "Music", "music": "Music",
+    "预览": "Preview", "preview": "Preview",
+    "文本编辑": "TextEdit", "textedit": "TextEdit",
+    "微信": "WeChat", "wechat": "WeChat",
+    "vscode": "Visual Studio Code", "visualstudiocode": "Visual Studio Code",
+}
+
+
+def match_app_quit(text: str) -> ActionCommand | None:
+    """Require a complete, named quit request. Never guess an app from a homophone."""
+    goal = text.strip().rstrip("。.!！").strip().casefold()
+    match = re.fullmatch(r"请?(?:帮我)?(?:关闭|退出|关掉)(.+)", "".join(goal.split()))
+    if not match:
+        match = re.fullmatch(r"(?:please )?(?:quit|close|exit) (?:the )?(.+)", goal)
+    name = _QUIT_NAMES.get("".join(match[1].split())) if match else None
+    if name:
+        return ActionCommand("quit_app", {"text": name}, f'quit_app "{name}"')
+    return None
+
+
 def match_app_launch(text: str) -> ActionCommand | None:
     """Only a complete, unambiguous launch request, never a partial or a sequence."""
     goal = re.sub(r"\s+", "", text).rstrip("。.!！").lower()
@@ -447,6 +473,8 @@ def match_app_launch(text: str) -> ActionCommand | None:
 
 def match_direct_voice_command(text: str) -> ActionCommand | None:
     """Only standalone, final requests with no screen-dependent interpretation."""
+    if quit_cmd := match_app_quit(text):
+        return quit_cmd
     if launch := match_app_launch(text):
         return launch
     goal = re.sub(r"\s+", "", text).rstrip("。.!！").lower()

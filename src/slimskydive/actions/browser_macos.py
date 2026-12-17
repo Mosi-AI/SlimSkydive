@@ -1,4 +1,4 @@
-"""Focused Safari/Chrome actions. Never type into an unverified field or use the clipboard."""
+"""Focused Safari/Chrome actions and named app shortcuts. Never type into an unverified field or use the clipboard."""
 from __future__ import annotations
 
 import re
@@ -80,6 +80,10 @@ def visible_browser():
 
 
 def focused_browser():
+    return _focused_window(("com.apple.Safari", "com.google.Chrome"))
+
+
+def _focused_window(bundles):
     focused = system_focus()
     if focused is None:
         focused = visible_browser()
@@ -89,7 +93,7 @@ def focused_browser():
     if err:
         return None
     app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-    if not app or app.bundleIdentifier() not in ("com.apple.Safari", "com.google.Chrome"):
+    if not app or app.bundleIdentifier() not in bundles:
         return None
     win = attr(focused, "FocusedWindow")
     if attr(win, "Subrole") != "AXStandardWindow":
@@ -100,6 +104,34 @@ def focused_browser():
 def key(pid, window, code, command=False, text=None):
     if focused_browser() != (pid, window):
         raise RuntimeError("Browser focus changed")
+    _post_key(pid, code, command, text)
+
+
+def quit_frontmost(name, bundle):
+    """Send one quit request to the verified process. Never force quit."""
+    target = _focused_window((bundle,))
+    if not target:
+        raise RuntimeError(f"请先将 {name} 的主窗口切到前台")
+    pid, window = target
+    if attr(window, "Sheets", ()) or attr(window, "Modal", False):
+        raise RuntimeError(f"请先处理 {name} 的对话框")
+    if _focused_window((bundle,)) != target:
+        raise RuntimeError("前台窗口已切换，已取消退出")
+    if bundle == "com.google.Chrome":
+        # Chrome can ignore synthetic Cmd+Q. Use one normal quit request,
+        # leaving any download or confirmation dialogs to the user.
+        _request_chrome_quit(pid)
+    else:
+        _post_key(pid, 12, command=True)
+
+
+def _request_chrome_quit(pid):
+    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if not app or app.bundleIdentifier() != "com.google.Chrome" or not app.terminate():
+        raise RuntimeError("Chrome 未接受退出请求")
+
+
+def _post_key(pid, code, command=False, text=None):
     def post(code, down, flags=0, text=None):
         event = Q.CGEventCreateKeyboardEvent(None, code, down)
         if text:

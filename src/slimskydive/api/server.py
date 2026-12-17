@@ -166,7 +166,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: DesktopRuntime | None =
     async def health(req: Request) -> JSONResponse:
         target = sessions.get(_extract_session_id(req))
         data = target.status()
-        data["backend_revision"] = "slimskydive-0.2.4+chrome-11"
+        data["backend_revision"] = "slimskydive-0.2.4+shortcuts-12"
         data["active_sessions"] = sessions.active_count()
         return JSONResponse(data)
 

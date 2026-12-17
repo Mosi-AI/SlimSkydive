@@ -30,7 +30,7 @@ from ..actions.browser_intent import browser_request
 from ..actions.esc_monitor import GlobalEscMonitor
 from ..actions.executor import MacOSExecutor, _catmull_rom_smooth, capture_macos_screen
 from ..audio.vad import SileroVAD
-from ..actions.parser import match_direct_voice_command, match_instant_clear, match_instant_partial_prep
+from ..actions.parser import match_app_quit, match_direct_voice_command, match_instant_clear, match_instant_partial_prep
 from ..agent.runtime import DesktopRuntime, _OVERLAY_VERBS
 from ..context.history_store import HistoryStore
 from ..types import ActionCommand, ActionResult, EngineEvent, ScreenFrame
@@ -336,7 +336,7 @@ class _DesktopWireExecutor:
                 self._session.append_task_note(text)
             return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=False)
 
-        if verb == "browser":
+        if verb in ("browser", "quit_app"):
             if self._session.mode == "dry-run":
                 return ActionResult(command=cmd, simulated=True)
             return await self._local_macos.execute(cmd, frame)
@@ -897,6 +897,9 @@ class DesktopSession:
                         required = cfg.vad.hangover_ms
                     elif kind in ("google", "bilibili", "result", "openreview", "venue", "link"):
                         required = max(224, threshold)
+                elif match_app_quit(event.text):
+                    # Never truncate a longer sentence at "close <app>".
+                    required = cfg.vad.hangover_ms
                 elif not match_direct_voice_command(event.text):
                     return
                 while self.live_on and gen == self._utterance_gen and vad.in_speech:

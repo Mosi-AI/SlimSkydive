@@ -120,6 +120,9 @@ def match_browser_action(text: str):
     kind, value = request
     target = mac.focused_browser()
     if not target:
+        if kind == "close":
+            # Never ask vision to guess a close target after a failed focus check.
+            return BrowserCommand("browser", {"text": text, "pid": None}, f"browser {text}")
         print(f"[Browser] {kind}: no verified foreground browser", flush=True)
         return None
     pid, window = target
