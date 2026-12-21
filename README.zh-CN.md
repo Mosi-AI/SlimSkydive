@@ -10,15 +10,15 @@
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#快速开始)
 [![Swift](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138?style=flat-square)](#系统架构)
-[![官网](https://img.shields.io/badge/项目官网-在线演示视频-24DBB8?style=flat-square)](https://mosai25.github.io/3skydive/)
-[![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0)
+[![官网](https://img.shields.io/badge/项目官网-在线演示视频-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/)
+[![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0)
 [![Latency](https://img.shields.io/badge/端到端延迟-660--930ms-10B981?style=flat-square)](#性能实测)
 [![Checks](https://img.shields.io/badge/PlumeChecks-101%20Passed-059669?style=flat-square)](#2-从源码编译与验证)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 
 [English](README.md) · **简体中文**
 
-[官网与视频演示](https://mosai25.github.io/3skydive/#demos) · [下载 Release](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0) · [架构文档](ARCHITECTURE.md) · [技术调研](docs/RESEARCH.md) · [快速开始](#快速开始)
+[官网与视频演示](https://mosi-ai.github.io/SlimSkydive/#demos) · [下载 Release](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0) · [架构文档](ARCHITECTURE.md) · [技术调研](docs/RESEARCH.md) · [快速开始](#快速开始)
 
 </div>
 
@@ -50,7 +50,7 @@
 
 ## 界面预览
 
-> **完整 4 段 1080p 60 fps 实拍演示视频**（三仙归洞 Lv 1 / Lv 2、Chrome 与 arXiv 论文、VS Code 实时编程）请前往 **[项目官网演示区](https://mosai25.github.io/3skydive/#demos)** 观看。
+> **完整 4 段 1080p 60 fps 实拍演示视频**（三仙归洞 Lv 1 / Lv 2、Chrome 与 arXiv 论文、VS Code 实时编程）请前往 **[项目官网演示区](https://mosi-ai.github.io/SlimSkydive/#demos)** 观看。
 
 <div align="center">
 
@@ -172,7 +172,7 @@ flowchart TB
 ### 仓库目录结构
 
 ```text
-3skydive/
+SlimSkydive/
 ├── .github/workflows/release.yml  # macOS arm64 自动回归检查 (release 模式) 与 .dmg/.zip 打包流水线
 ├── Package.swift                  # Swift 6.0 包定义 (PlumeCore / PlumePilot / PlumeChecks)
 ├── ARCHITECTURE.md                # 系统架构与实时控制链路详述
@@ -230,7 +230,7 @@ flowchart TB
 
 ### 1. 直接下载预编译安装包
 
-前往 [GitHub Releases](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0) 下载 `.dmg` 或 `.zip`：
+前往 [GitHub Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0) 下载 `.dmg` 或 `.zip`：
 
 ```bash
 # CI 包为开源 Ad-hoc 签名，首次启动前清除隔离属性即可
@@ -243,8 +243,8 @@ open /Applications/PlumePilot.app --args --debug
 环境要求：**macOS 14.0+**（Apple Silicon 推荐；macOS 26+ 自动启用原生 `SpeechAnalyzer` / `SpeechDetector`）与 **Swift 6.0+**（Xcode 16/26+ 或 Command Line Tools）。
 
 ```bash
-git clone https://github.com/mosAI25/3skydive.git
-cd 3skydive
+git clone https://github.com/Mosi-AI/SlimSkydive.git
+cd SlimSkydive
 
 # 运行全部 101 项架构与 FROZEN-A..X 回归检查（release 模式冷编约 31s）
 swift run -c release PlumeChecks

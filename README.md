@@ -10,15 +10,15 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138?style=flat-square)](#architecture)
-[![Website](https://img.shields.io/badge/Live%20Site-Demo%20%26%20Videos-24DBB8?style=flat-square)](https://mosai25.github.io/3skydive/)
-[![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0)
+[![Website](https://img.shields.io/badge/Live%20Site-Demo%20%26%20Videos-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/)
+[![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0)
 [![Latency](https://img.shields.io/badge/E2E%20Latency-660--930ms-10B981?style=flat-square)](#performance)
 [![Checks](https://img.shields.io/badge/PlumeChecks-101%20Passed-059669?style=flat-square)](#build-from-source)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Live Site & Video Demos](https://mosai25.github.io/3skydive/#demos) · [Releases](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0) · [Architecture](ARCHITECTURE.md) · [Research Notes](docs/RESEARCH.md) · [Quick Start](#quick-start)
+[Live Site & Video Demos](https://mosi-ai.github.io/SlimSkydive/#demos) · [Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0) · [Architecture](ARCHITECTURE.md) · [Research Notes](docs/RESEARCH.md) · [Quick Start](#quick-start)
 
 </div>
 
@@ -50,7 +50,7 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 
 ## Preview
 
-> **Watch all 4 full 1080p 60 fps demo recordings** (Shell Game Lv 1 & Lv 2, Chrome & arXiv PDF, VS Code) on the **[Live Project Site](https://mosai25.github.io/3skydive/#demos)**.
+> **Watch all 4 full 1080p 60 fps demo recordings** (Shell Game Lv 1 & Lv 2, Chrome & arXiv PDF, VS Code) on the **[Live Project Site](https://mosi-ai.github.io/SlimSkydive/#demos)**.
 
 <div align="center">
 
@@ -172,7 +172,7 @@ flowchart TB
 ### Module Layout
 
 ```text
-3skydive/
+SlimSkydive/
 ├── .github/workflows/release.yml  # macOS arm64 CI (release PlumeChecks) & .dmg/.zip release pipeline
 ├── Package.swift                  # Swift 6.0 manifest (PlumeCore / PlumePilot / PlumeChecks)
 ├── ARCHITECTURE.md                # Deep-dive system & real-time control architecture
@@ -230,7 +230,7 @@ Measured on **Apple Silicon Mac** (`1920×1080` primary display, local `1344×75
 
 ### 1. Download Prebuilt Release
 
-Grab the latest `.dmg` or `.zip` from [GitHub Releases](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0):
+Grab the latest `.dmg` or `.zip` from [GitHub Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0):
 
 ```bash
 # CI builds are ad-hoc signed; clear the quarantine attribute before first launch
@@ -243,8 +243,8 @@ open /Applications/PlumePilot.app --args --debug
 Requires **macOS 14.0+** (Apple Silicon recommended; macOS 26+ enables native `SpeechAnalyzer` / `SpeechDetector`) and **Swift 6.0+** (Xcode 16/26+ or Command Line Tools).
 
 ```bash
-git clone https://github.com/mosAI25/3skydive.git
-cd 3skydive
+git clone https://github.com/Mosi-AI/SlimSkydive.git
+cd SlimSkydive
 
 # Run all 101 architecture & FROZEN-A..X contract checks (~31s cold in release)
 swift run -c release PlumeChecks
