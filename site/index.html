@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#ffffff" />
-  <title>SlimSkydive — Technical Overview &amp; Live Demos</title>
-  <meta name="description" content="Native Swift 6 real-time desktop co-pilot for macOS. Primary-display isolated, sub-second closed loop, zero app-specific hacks." />
+  <title>SlimSkydive — Open-Source macOS Desktop Co-Pilot</title>
+  <meta name="description" content="A fast, open-source macOS desktop co-pilot in Swift 6 that works with the model of your choice. Watch unedited 1080p demos and explore the architecture." />
   <link rel="icon" type="image/png" href="assets/logo.png" />
-  <meta property="og:title" content="SlimSkydive — Native macOS Real-Time Desktop Co-Pilot" />
-  <meta property="og:description" content="Technical overview, architecture, measured latency breakdown, and unedited 1080p 60fps demos." />
+  <meta property="og:title" content="SlimSkydive — Open-Source macOS Desktop Co-Pilot" />
+  <meta property="og:description" content="A native Swift 6 desktop co-pilot with on-device perception, motion tracking, bounded causal memory, and pluggable models." />
   <meta property="og:image" content="assets/debug-panel.jpg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -20,12 +20,12 @@
         <span>SlimSkydive</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#compare" data-i18n="nav.compare">vs. Skydive</a>
         <a href="#demos" data-i18n="nav.demos">Demos</a>
+        <a href="#screenshots" data-i18n="nav.preview">Preview</a>
+        <a href="#compare" data-i18n="nav.compare">vs. Skydive</a>
         <a href="#technical" data-i18n="nav.tech">Design</a>
         <a href="#architecture" data-i18n="nav.architecture">Architecture</a>
-        <a href="#benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
-        <a href="#quickstart" data-i18n="nav.quickstart">Build</a>
+        <a href="#quickstart" data-i18n="nav.quickstart">Start</a>
       </nav>
       <div class="nav-actions">
         <button class="lang-toggle" id="langToggle" type="button" aria-label="Switch language">
@@ -39,18 +39,18 @@
   </header>
 
   <main>
-    <!-- Masthead -->
+    <!-- Hero -->
     <section class="hero container">
       <div class="hero-kicker">
-        <span data-i18n="hero.badge">v0.9.1 · macOS 14+ · Swift 6 Strict Concurrency · MIT License</span>
+        <span data-i18n="hero.badge">v0.9.1 · macOS 14+ · Swift 6 · MIT License</span>
       </div>
-      <h1 data-i18n="hero.title">Real-time desktop co-piloting — without the closed model or video stack.</h1>
+      <h1 data-i18n="hero.title">A fast, open-source macOS desktop co-pilot that works with the model of your choice.</h1>
       <p class="hero-sub" data-i18n="hero.subtitle">
-        OpenAI Skydive proved real-time co-piloting works behind a proprietary model and WebRTC cloud stack. SlimSkydive moves hybrid grounding, 30 fps optical-flow tracking, causal memory, and deterministic safety to a native Swift 6 client — model-agnostic, sub-second, and auditable.
+        Speak normally or type a request. SlimSkydive watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse. Perception, motion tracking, grounding, and safety run locally on your Mac, leaving the cloud model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or local Ollama.
       </p>
       <div class="hero-cta">
         <a class="btn btn-primary btn-lg" href="#demos" data-i18n="hero.ctaDemos">Watch 1080p Demos</a>
-        <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1" target="_blank" rel="noreferrer" data-i18n="hero.ctaDownload">Download Release (v0.9.1)</a>
+        <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1" target="_blank" rel="noreferrer" data-i18n="hero.ctaDownload">Download v0.9.1</a>
         <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive" target="_blank" rel="noreferrer" data-i18n="hero.ctaSource">Source on GitHub</a>
       </div>
 
@@ -60,64 +60,17 @@
           <div class="stat-label" data-i18n="stats.e2e">End-to-end turn latency</div>
         </div>
         <div>
-          <div class="stat-value">30<span>fps</span></div>
-          <div class="stat-label" data-i18n="stats.tracking">Optical-flow tracking ring</div>
+          <div class="stat-value">0<span>ms</span></div>
+          <div class="stat-label" data-i18n="stats.prewarm">Extra perception wait when speaking</div>
         </div>
         <div>
-          <div class="stat-value">1064×588</div>
-          <div class="stat-label" data-i18n="stats.vit">28×28 ViT-aligned upload</div>
+          <div class="stat-value">20–65<span>+</span></div>
+          <div class="stat-label" data-i18n="stats.targets">Grounded targets on canvas UIs</div>
         </div>
         <div>
-          <div class="stat-value">101<span>/101</span></div>
-          <div class="stat-label" data-i18n="stats.checks">Deterministic contract checks</div>
+          <div class="stat-value">101</div>
+          <div class="stat-label" data-i18n="stats.checks">Headless invariant checks</div>
         </div>
-      </div>
-    </section>
-
-    <!-- Skydive vs SlimSkydive -->
-    <section class="section container" id="compare">
-      <div class="section-head">
-        <p class="eyebrow" data-i18n="cmp.eyebrow">Architectural Positioning</p>
-        <h2 data-i18n="cmp.title">Skydive vs. SlimSkydive</h2>
-        <p data-i18n="cmp.subtitle">What OpenAI Skydive proved publicly, where closed stacks hit constraints, and how SlimSkydive solves each axis at the client layer.</p>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th data-i18n="cmp.thAxis">Axis</th>
-              <th data-i18n="cmp.thSky">OpenAI Skydive (public / static clues)</th>
-              <th data-i18n="cmp.thSlim">SlimSkydive (native client architecture)</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong data-i18n="cmp.a1">Grounding</strong></td>
-              <td data-i18n="cmp.s1">Continuous H.264 desktop video + keyframes, reliant on proprietary visual grounding (GPT-6.1 Terra).</td>
-              <td data-i18n="cmp.o1">Hybrid 3-channel grounding: AXUIElement (Z-order culling + 2D CSG #IDs) → ANE Vision OCR → on-demand zoomed ROI.</td>
-            </tr>
-            <tr>
-              <td><strong data-i18n="cmp.a2">Time &amp; Motion</strong></td>
-              <td data-i18n="cmp.s2">Cloud video ingestion observes transitions within network RTT and sampling rate limits.</td>
-              <td data-i18n="cmp.o2">System 1 / System 2 split: local 30 fps CoW ring + Lucas-Kanade tracking wakes the VLM once; EpistemicGate blocks blind clicks.</td>
-            </tr>
-            <tr>
-              <td><strong data-i18n="cmp.a3">Memory &amp; Causality</strong></td>
-              <td data-i18n="cmp.s3">Closed stateful cloud transceiver manages session video context and compaction.</td>
-              <td data-i18n="cmp.o3">Model-agnostic messages[] (thumbnail only on N−1), immutable receipts, and structured UIElementDelta diffs.</td>
-            </tr>
-            <tr>
-              <td><strong data-i18n="cmp.a4">Latency &amp; Openness</strong></td>
-              <td data-i18n="cmp.s4">Rebuilt serving stack, native audio tokens, and LiveKit WebRTC tied to one closed subscription.</td>
-              <td data-i18n="cmp.o4">Speech-phase parallel prewarm + compact SSE + IME-immune input: 660–930 ms across DeepSeek, Codex, Claude, Gemini, or Ollama.</td>
-            </tr>
-            <tr>
-              <td><strong data-i18n="cmp.a5">Safety &amp; Auditability</strong></td>
-              <td data-i18n="cmp.s5">Cloud two-tier safeguards and physical takeover with opaque internal policy.</td>
-              <td data-i18n="cmp.o5">Deterministic local guardrails, CGMainDisplayID isolation, magic-tagged 0 ms double-Esc kill switch, ⌘D trace, and 101 frozen checks.</td>
-            </tr>
-          </tbody>
-        </table>
       </div>
     </section>
 
@@ -126,7 +79,7 @@
       <div class="section-head">
         <p class="eyebrow" data-i18n="demos.eyebrow">Recorded Demonstrations</p>
         <h2 data-i18n="demos.title">Unedited real-world screen recordings</h2>
-        <p data-i18n="demos.subtitle">Four 1080p 60 fps recordings with audio — continuous canvas tracking, web research, and IDE interaction.</p>
+        <p data-i18n="demos.subtitle">Four 1080p 60 fps recordings with audio — continuous cup-tracking games, Chrome and arXiv paper workflows, and live VS Code collaboration.</p>
       </div>
 
       <div class="theater">
@@ -138,7 +91,7 @@
         <div class="player-meta">
           <div>
             <h3 id="demoTitle">Shell Game · Level 2 Continuous Tracking</h3>
-            <p id="demoDesc">Multi-round AUTO_REARM with 2×2 regularized Lucas-Kanade optical flow, resting-frame re-anchoring, and epistemic blind-click blocking.</p>
+            <p id="demoDesc">Tracks rapid swaps on-device across multiple consecutive rounds, refusing to click whenever continuity is lost.</p>
           </div>
           <div class="meta-pills">
             <span class="pill" id="demoDuration">4:50</span>
@@ -150,59 +103,121 @@
       <div class="demo-tabs" id="demoTabs" role="tablist" aria-label="Demo recordings"></div>
     </section>
 
-    <!-- Technical Points -->
-    <section class="section container" id="technical">
+    <!-- Interface Preview -->
+    <section class="section container" id="screenshots">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="hl.eyebrow">Five Architectural Decisions</p>
-        <h2 data-i18n="hl.title">First-principles design, not per-app patches</h2>
-        <p data-i18n="hl.subtitle">General OS window-server, optical-flow, memory, and safety invariants — plus an honest runtime boundary.</p>
+        <p class="eyebrow" data-i18n="ui.eyebrow">Interface Preview</p>
+        <h2 data-i18n="ui.title">Quiet when you work, transparent when you inspect</h2>
+        <p data-i18n="ui.subtitle">Click any screenshot to inspect it at full resolution.</p>
       </div>
 
-      <div class="principles-row">
-        <div class="principle">
-          <h3 data-i18n="p.p1t">Zero Case-Specific Hacks</h3>
-          <p data-i18n="p.p1d">No hardcoded CSS selectors, app-specific click offsets, or finite filler word lists.</p>
-        </div>
-        <div class="principle">
-          <h3 data-i18n="p.p2t">Primary-Display Invariant</h3>
-          <p data-i18n="p.p2d">Capture and synthetic input stay strictly inside CGMainDisplayID; secondary screens remain untouched.</p>
-        </div>
-        <div class="principle">
-          <h3 data-i18n="p.p3t">Monotonic Frozen Core</h3>
-          <p data-i18n="p.p3d">AppKit-free SlimSkydiveCore is verified by 101 headless FROZEN-A~X regression checks on every release.</p>
-        </div>
+      <figure class="figure-capsule">
+        <img class="zoomable" src="assets/dynamic-capsule.png" alt="SlimSkydive Dynamic Capsule" loading="lazy" />
+        <figcaption data-i18n="ui.fig1"><strong>Dynamic Capsule.</strong> Collapses to a compact, click-through bar during active voice sessions.</figcaption>
+      </figure>
+
+      <div class="ui-grid">
+        <figure class="figure-card">
+          <img class="zoomable" src="assets/hud-panel.jpg" alt="SlimSkydive Control Bar" loading="lazy" />
+          <figcaption data-i18n="ui.fig2"><strong>Control Bar.</strong> Steady voice by default, an opt-in full-duplex toggle, and clear execution modes.</figcaption>
+        </figure>
+        <figure class="figure-card">
+          <img class="zoomable" src="assets/debug-panel.jpg" alt="SlimSkydive Trace and Latency Inspector" loading="lazy" />
+          <figcaption data-i18n="ui.fig3"><strong>Trace &amp; Latency Inspector (⌘D).</strong> Per-stage timing waterfall, annotated screen frame, and streamed model output.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Skydive Comparison -->
+    <section class="section container" id="compare">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="cmp.eyebrow">Comparison</p>
+        <h2 data-i18n="cmp.title">How it compares to OpenAI Skydive</h2>
+        <p data-i18n="cmp.subtitle">Based strictly on OpenAI's published Skydive documentation, the GPT-6.1 Terra System Card appendix, and static client metadata reviewed in docs/RESEARCH.md.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="cmp.thAxis">Dimension</th>
+              <th data-i18n="cmp.thSky">OpenAI Skydive</th>
+              <th data-i18n="cmp.thSlim">SlimSkydive</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong data-i18n="cmp.a1">Targeting</strong></td>
+              <td data-i18n="cmp.s1">Continuous compressed video stream backed by a proprietary grounding model.</td>
+              <td data-i18n="cmp.o1">Combines occlusion-aware Accessibility geometry, on-device OCR for sparse or canvas UIs, and zoomed crops before clicking small targets.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a2">Fast motion</strong></td>
+              <td data-i18n="cmp.s2">Observed server-side within video sampling limits and network latency.</td>
+              <td data-i18n="cmp.o2">Tracked continuously on-device so the model reasons once the scene settles — with a confidence gate that blocks blind guesses.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a3">Context &amp; causality</strong></td>
+              <td data-i18n="cmp.s3">Stateful cloud transceiver managing long-session video history.</td>
+              <td data-i18n="cmp.o3">Compact multi-turn memory carrying only the most recent frame as an anchor, plus action receipts and structured before/after UI diffs.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a4">Stack &amp; speed</strong></td>
+              <td data-i18n="cmp.s4">Custom inference stack, native audio tokens, and LiveKit WebRTC.</td>
+              <td data-i18n="cmp.o4">Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech, reaching 660–930 ms end to end across pluggable models.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a5">Safety &amp; control</strong></td>
+              <td data-i18n="cmp.s5">Two-tier cloud safeguards and physical input preemption.</td>
+              <td data-i18n="cmp.o5">Local password refusal, risky-action prompts, strict primary-display isolation, OS-level separation of real vs. synthetic input, and a full trace inspector.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Design & Tradeoffs -->
+    <section class="section container" id="technical">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="hl.eyebrow">How It's Designed</p>
+        <h2 data-i18n="hl.title">Architecture choices and the tradeoffs behind them</h2>
+        <p data-i18n="hl.subtitle">Most of the interesting work in a desktop assistant happens outside the model prompt.</p>
       </div>
 
       <div class="tech-grid">
         <article class="tech-item">
           <div class="tech-num">01</div>
-          <h3 data-i18n="hl.c1t">30 fps Optical-Flow Tracking</h3>
-          <p data-i18n="hl.c1d">30s / 560 changed-frame zero-copy CoW buffer, causal watermarks (causalEpisodeFloorMs), per-X-band 2×2 regularized Lucas-Kanade flow separating vertical lifts from lateral/arc swaps, and resting-frame ±18px re-anchoring.</p>
+          <h3 data-i18n="hl.c1t">Observe locally, reason occasionally</h3>
+          <p data-i18n="hl.c1d">Desktops move at 30–60 fps while cloud vision models respond at roughly 0.5–1.5 Hz. SlimSkydive runs continuous observation and motion tracking on the Mac and wakes the model only when you speak or a moving scene settles. The deliberate tradeoff is scope: it excels at desktop work, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.</p>
         </article>
         <article class="tech-item">
           <div class="tech-num">02</div>
-          <h3 data-i18n="hl.c2t">Memory-Native Multi-Turn Loop</h3>
-          <p data-i18n="hl.c2d">Genuine messages[] threads retain only a 672×378 thumbnail on turn N−1 (older frames stripped). Read/write tool separation emits immutable semantic receipts and UIElementDelta diffs, with clearFirst support on single-line inputs.</p>
+          <h3 data-i18n="hl.c2t">Refuse to guess when continuity breaks</h3>
+          <p data-i18n="hl.c2d">Vision models rarely admit they lost track. When an animation blurs, frames drop, or an object passes behind another, they still emit a plausible coordinate. SlimSkydive separates confidence in what was observed from planning what to click next, pausing for a fresh look whenever continuity is uncertain.</p>
         </article>
         <article class="tech-item">
           <div class="tech-num">03</div>
-          <h3 data-i18n="hl.c3t">3-Channel ClickChannel &amp; ViT Alignment</h3>
-          <p data-i18n="hl.c3d">Resolves AXUIElement (WindowServer Z-order culling + 2D CSG largest-free-surface solver) → ANE Vision ROI OCR (.sparseInterior fallback) → zoomed ROI click. Local 1344×756 capture scales to 1064×588 (38×21 patches) with 0..1000 rulers and a last-pointer reticle.</p>
+          <h3 data-i18n="hl.c3t">Ground structurally, then check visually</h3>
+          <p data-i18n="hl.c3d">Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface; sparse and canvas regions run on-device OCR in parallel; small ambiguous targets zoom in before committing. Every next frame also marks where the previous click actually landed so the model can correct misses visually.</p>
         </article>
         <article class="tech-item">
           <div class="tech-num">04</div>
-          <h3 data-i18n="hl.c4t">Balanced-Brace SSE Early-Stop</h3>
-          <p data-i18n="hl.c4d">Warm TLS to deepseek-flash (thinking disabled), compact null-free JSON (~25–35 tokens/turn), incremental JSON-close truncation, .none fast structured continuations, and automatic ReasoningEffort.none retry on empty responses.</p>
+          <h3 data-i18n="hl.c4t">Keep memory compact and causal</h3>
+          <p data-i18n="hl.c4d">Genuine multi-turn history avoids single-frame amnesia without piling up screenshots: only the preceding turn stays as a compact visual anchor. Read-only inspection stays separate from actions that change the screen, and each step returns an action receipt alongside a structured before/after UI diff.</p>
         </article>
         <article class="tech-item">
           <div class="tech-num">05</div>
-          <h3 data-i18n="hl.c5t">Dual-Layer IME-Immune Input &amp; Speech</h3>
-          <p data-i18n="hl.c5d">Single-line text (≤160 UTF-16) dispatches hardware Unicode events (zero clipboard touch, surrogate-pair safe, bypasses CJK IME pre-edit); long/multiline blocks use transient transactional pasteboard restore. Defaults to steady non-full-duplex mode with opt-in experimental duplex.</p>
+          <h3 data-i18n="hl.c5t">Parallelize the critical path — and wait on WebRTC</h3>
+          <p data-i18n="hl.c5d">When frames and audio already share process memory and the model speaks HTTP/2 image-text streaming, wrapping them in RTP encoding and jitter buffers only adds latency. SlimSkydive overlaps perception and connection warm-up with speech instead, reserving WebRTC for native end-to-end audio/video models.</p>
         </article>
         <article class="tech-item">
           <div class="tech-num">06</div>
-          <h3 data-i18n="hl.c6t">Epistemic Safety Gate &amp; Loop Control</h3>
-          <p data-i18n="hl.c6d">Hard-blocks unverified blind clicks on automated watch turns. Single-round requests stop after 1 win/loss; explicit "watch": true or the HUD toggle triggers 0 ms AUTO_REARM. Dynamic cycles call resetLoopHistoryForNewObservedCycle() to prevent false LOOP_GUARD trips.</p>
+          <h3 data-i18n="hl.c6t">Put the user ahead of every in-flight task</h3>
+          <p data-i18n="hl.c6d">Monotonic generation numbers invalidate stale plans the moment the screen or your intent shifts. Physical input is tagged separately from synthetic events at the OS level, so the assistant never interrupts itself — while stop words, double-Esc, or a sharp move of the mouse take over locally with zero network round-trip.</p>
+        </article>
+        <article class="tech-item wide">
+          <div class="tech-num">07</div>
+          <h3 data-i18n="hl.c7t">Ground local voice in what's on screen</h3>
+          <p data-i18n="hl.c7d">On-device speech keeps audio private and fast, though it can stumble on jargon and homophones. SlimSkydive feeds visible screen labels and phonetic alternatives into intent resolution and defaults to steady turn-taking, with full-duplex listening opt-in. Short, isolated cross-language commands still trail native audio-token models — noted openly on the roadmap — while core geometry, occlusion, tracking, safety, and state stay isolated in a UI-free Swift module verified by 101 headless checks.</p>
         </article>
       </div>
     </section>
@@ -211,45 +226,45 @@
     <section class="section container" id="architecture">
       <div class="section-head">
         <p class="eyebrow" data-i18n="arch.eyebrow">System Architecture</p>
-        <h2 data-i18n="arch.title">High-level closed loop and 4-layer pipeline</h2>
-        <p data-i18n="arch.subtitle">Pure domain logic (SlimSkydiveCore) stays completely decoupled from macOS runtime services (SlimSkydive).</p>
+        <h2 data-i18n="arch.title">Closed loop and clean separation of concerns</h2>
+        <p data-i18n="arch.subtitle">Pure domain logic stays decoupled from macOS runtime services. Implementation constants and module details live in ARCHITECTURE.md.</p>
       </div>
 
       <div class="arch-high">
-        <div class="arch-label" data-i18n="arch.hlLabel">High-Level Closed Loop</div>
+        <div class="arch-label" data-i18n="arch.hlLabel">High-Level Loop</div>
         <div class="hl-flow">
           <div class="hl-node">
             <div class="hl-title" data-i18n="arch.hlUser">User</div>
-            <div class="hl-sub" data-i18n="arch.hlUserSub">Voice / Mouse / Double Esc</div>
+            <div class="hl-sub" data-i18n="arch.hlUserSub">Voice / Mouse / Stop</div>
           </div>
           <div class="hl-arrow" aria-hidden="true">→</div>
           <div class="hl-node">
             <div class="hl-title" data-i18n="arch.hlScreen">Primary Display</div>
-            <div class="hl-sub">CGMainDisplayID · 30 fps</div>
+            <div class="hl-sub" data-i18n="arch.hlScreenSub">Frames + semantic tree</div>
           </div>
           <div class="hl-arrow" aria-hidden="true">→</div>
           <div class="hl-node accent">
-            <div class="hl-title" data-i18n="arch.hlPerceive">Perception &amp; Flow</div>
-            <div class="hl-sub" data-i18n="arch.hlPerceiveSub">AX + ANE Vision + Tracker</div>
+            <div class="hl-title" data-i18n="arch.hlPerceive">Local Perception</div>
+            <div class="hl-sub" data-i18n="arch.hlPerceiveSub">AX + OCR + tracking</div>
           </div>
           <div class="hl-arrow" aria-hidden="true">→</div>
           <div class="hl-node accent">
-            <div class="hl-title" data-i18n="arch.hlBrain">Memory &amp; VLM</div>
-            <div class="hl-sub" data-i18n="arch.hlBrainSub">messages[] + SSE JSON</div>
+            <div class="hl-title" data-i18n="arch.hlBrain">Planner</div>
+            <div class="hl-sub" data-i18n="arch.hlBrainSub">Multi-turn + any VLM</div>
           </div>
           <div class="hl-arrow" aria-hidden="true">→</div>
           <div class="hl-node">
-            <div class="hl-title" data-i18n="arch.hlSafety">Safety Gates</div>
-            <div class="hl-sub" data-i18n="arch.hlSafetySub">Policy + Epistemic + 0ms</div>
+            <div class="hl-title" data-i18n="arch.hlSafety">Gates</div>
+            <div class="hl-sub" data-i18n="arch.hlSafetySub">Safety + confidence</div>
           </div>
           <div class="hl-arrow" aria-hidden="true">→</div>
           <div class="hl-node">
-            <div class="hl-title" data-i18n="arch.hlExec">Execution &amp; HUD</div>
-            <div class="hl-sub" data-i18n="arch.hlExecSub">CGEvent + Capsule</div>
+            <div class="hl-title" data-i18n="arch.hlExec">Execution</div>
+            <div class="hl-sub" data-i18n="arch.hlExecSub">Native input + HUD</div>
           </div>
         </div>
         <div class="hl-return" data-i18n="arch.hlReturn">
-          Feedback: Executed actions immediately update the primary display; spoken barge-in or physical mouse movement (&gt;210pt) preempts the gate in 0 ms.
+          Feedback: Executed actions immediately update the primary display; spoken stops, double-Esc, or sharp mouse movement reclaim control locally without a cloud round-trip.
         </div>
       </div>
 
@@ -258,188 +273,121 @@
           <thead>
             <tr>
               <th data-i18n="arch.thLayer">Layer</th>
-              <th data-i18n="arch.thMod">Modules</th>
-              <th data-i18n="arch.thRole">Technical Responsibility</th>
+              <th data-i18n="arch.thRole">Responsibility</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong data-i18n="arch.l1">1. Input &amp; Capture</strong></td>
-              <td><code>VoiceStream</code> <code>PrimaryScreenStream</code> <code>InputArbiter</code></td>
-              <td data-i18n="arch.r1">macOS 26+ SpeechAnalyzer / VAD with EntityGrounder hotword anchoring; 30 fps ScreenCaptureKit with 32×18 luma diff &amp; 30s CoW ring buffer; synthetic magic-number filter &amp; double-Esc emergency stop.</td>
+              <td><strong data-i18n="arch.l1">1. Input &amp; Isolation</strong></td>
+              <td data-i18n="arch.r1">Continuous microphone with streaming ASR and screen-context grounding; low-overhead primary-display capture with change gating; physical vs. synthetic input arbitration and emergency stop handling.</td>
             </tr>
             <tr>
-              <td><strong data-i18n="arch.l2">2. Perception &amp; Tracking</strong></td>
-              <td><code>AXInspector</code> <code>VisionPerception</code> <code>ClickChannel</code> <code>SoMAnnotator</code> <code>TemporalObserver</code></td>
-              <td data-i18n="arch.r2">Z-Order occlusion culling &amp; 2D CSG click surfaces; ANE hardware-ROI OCR (.sparseInterior fallback); versioned #ID handles; 1064×588 SoM overlay with edge rulers &amp; reticle; 2×2 Lucas-Kanade optical flow &amp; dual-scale tracker.</td>
+              <td><strong data-i18n="arch.l2">2. Perception &amp; Motion</strong></td>
+              <td data-i18n="arch.r2">Accessibility tree with Z-order occlusion geometry; parallel on-device OCR for sparse or canvas UIs; versioned target store; annotated frames with last-click feedback; continuous local motion and continuity tracking.</td>
             </tr>
             <tr>
-              <td><strong data-i18n="arch.l3">3. Memory &amp; Inference</strong></td>
-              <td><code>SessionController</code> <code>TurnStateMachine</code> <code>ModelRouter</code></td>
-              <td data-i18n="arch.r3">Genuine multi-turn messages[] with UIElementDelta receipts &amp; AUTO_REARM; dead-action guard &amp; dynamic cycle reset; DeepSeek SSE early-stop plus Codex, OpenAI WS, Claude, Gemini, Ollama, and OpenAI-compatible routing.</td>
+              <td><strong data-i18n="arch.l3">3. Planning &amp; Memory</strong></td>
+              <td data-i18n="arch.r3">Bounded multi-turn session state with structured before/after UI diffs and loop suppression; streaming model router supporting DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.</td>
             </tr>
             <tr>
               <td><strong data-i18n="arch.l4">4. Gates &amp; Execution</strong></td>
-              <td><code>SafetyPolicy</code> <code>TemporalEpistemicGate</code> <code>ActionGate</code> <code>DesktopActuator</code> <code>CanopyOverlay</code></td>
-              <td data-i18n="arch.r4">Auto routine actions, hard-refused passwords, risky-action confirmation; blind-click hard block on watch turns; atomic preemption; Unicode-first typing &amp; phased trackpad scrolling; click-through Dynamic Capsule &amp; ⌘D inspector.</td>
+              <td data-i18n="arch.r4">Local password refusal and risky-action confirmations; confidence gate against blind clicks; generation-fenced execution; IME-immune native input; click-through capsule HUD and ⌘D trace inspector.</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- Benchmarks -->
+    <!-- Performance -->
     <section class="section container" id="benchmarks">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="bench.eyebrow">Measured Latency</p>
-        <h2 data-i18n="bench.title">Per-stage timing breakdown</h2>
-        <p data-i18n="bench.subtitle">Apple Silicon Mac · 1920×1080 display · 1064×588 SoM upload · DeepSeek V4.1 Flash SSE (thinking disabled).</p>
+        <p class="eyebrow" data-i18n="bench.eyebrow">Performance</p>
+        <h2 data-i18n="bench.title">Typical latency on Apple Silicon</h2>
+        <p data-i18n="bench.subtitle">Measured with the default DeepSeek V4.1 Flash SSE endpoint (thinking disabled). Cloud VLMs run at roughly 0.5–1.5 Hz — well-suited to desktop collaboration and tracked single decisions, not 60 fps reflex games.</p>
       </div>
 
-      <div class="bench-grid">
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th data-i18n="bench.thStage">Stage</th>
-                <th class="wf-cell" data-i18n="bench.thRel">Relative</th>
-                <th class="num" data-i18n="bench.thTime">Range</th>
-                <th data-i18n="bench.thNote">Notes</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td data-i18n="bench.r1">ASR settle after silence</td>
-                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:8%"></div></div></td>
-                <td class="num">24–67 ms</td>
-                <td data-i18n="bench.n1">Streamed live while speaking</td>
-              </tr>
-              <tr>
-                <td data-i18n="bench.r2">Snapshot + SoM encode</td>
-                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:4%"></div></div></td>
-                <td class="num">5–15 ms</td>
-                <td data-i18n="bench.n2">CoreGraphics + CoreText + JPEG</td>
-              </tr>
-              <tr>
-                <td data-i18n="bench.r3">AX + ANE Vision (prewarmed)</td>
-                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:1%"></div></div></td>
-                <td class="num">0 ms</td>
-                <td data-i18n="bench.n3">150–270 ms on un-prewarmed continuations</td>
-              </tr>
-              <tr>
-                <td data-i18n="bench.r4">Model TTFT</td>
-                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:55%"></div></div></td>
-                <td class="num">220–573 ms</td>
-                <td data-i18n="bench.n4">Fast structured continuations (effort: none)</td>
-              </tr>
-              <tr>
-                <td data-i18n="bench.r5">Streamed JSON generation</td>
-                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:20%"></div></div></td>
-                <td class="num">95–175 ms</td>
-                <td data-i18n="bench.n5">Null-free contract + balanced-brace early-stop</td>
-              </tr>
-              <tr>
-                <td data-i18n="bench.r6">Safety gate + execution</td>
-                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:28%"></div></div></td>
-                <td class="num">69–260 ms</td>
-                <td data-i18n="bench.n6">Hotkey ~69ms, click ~105–150ms, scroll/type ~140–260ms</td>
-              </tr>
-              <tr class="total-row">
-                <td data-i18n="bench.rTotal">End-to-end turn total</td>
-                <td class="wf-cell"><div class="wf-track"><div class="wf-bar total" style="width:100%"></div></div></td>
-                <td class="num">660–930 ms</td>
-                <td data-i18n="bench.nTotal">Speech end to desktop action completed</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="delta-strip">
-          <div class="delta-item">
-            <div class="delta-big">~10×</div>
-            <div class="delta-title" data-i18n="bench.d1t">Model inference speedup</div>
-            <div class="delta-sub">5.8–6.5 s → 470–675 ms</div>
-          </div>
-          <div class="delta-item">
-            <div class="delta-big">~8×</div>
-            <div class="delta-title" data-i18n="bench.d2t">End-to-end speedup</div>
-            <div class="delta-sub">6.8 s+ → 660–930 ms</div>
-          </div>
-          <div class="delta-item">
-            <div class="delta-big">20–65+</div>
-            <div class="delta-title" data-i18n="bench.d3t">Canvas / non-AX #IDs</div>
-            <div class="delta-sub" data-i18n="bench.d3s">Up from 0–1 blind hits</div>
-          </div>
-          <div class="delta-item">
-            <div class="delta-big">31 s</div>
-            <div class="delta-title" data-i18n="bench.d4t">Cold release check suite</div>
-            <div class="delta-sub">101 / 101 FROZEN-A~X</div>
-          </div>
-        </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="bench.thStage">Stage</th>
+              <th class="wf-cell" data-i18n="bench.thRel">Relative</th>
+              <th class="num" data-i18n="bench.thTime">Typical</th>
+              <th data-i18n="bench.thNote">Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n="bench.r1">Speech endpoint → final transcript</td>
+              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:8%"></div></div></td>
+              <td class="num">24–67 ms</td>
+              <td data-i18n="bench.n1">Streamed while speaking</td>
+            </tr>
+            <tr>
+              <td data-i18n="bench.r2">Perception (Accessibility + OCR)</td>
+              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:1%"></div></div></td>
+              <td class="num">0 ms</td>
+              <td data-i18n="bench.n2">Prewarmed during speech</td>
+            </tr>
+            <tr>
+              <td data-i18n="bench.r3">Model TTFT + streamed action plan</td>
+              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:68%"></div></div></td>
+              <td class="num">470–675 ms</td>
+              <td data-i18n="bench.n3">Prewarmed connection, compact early-stop output</td>
+            </tr>
+            <tr>
+              <td data-i18n="bench.r4">Safety gate + native actuation</td>
+              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:28%"></div></div></td>
+              <td class="num">69–260 ms</td>
+              <td data-i18n="bench.n4">Click, hotkey, scroll, or IME-immune text input</td>
+            </tr>
+            <tr class="total-row">
+              <td data-i18n="bench.rTotal">End to end (speech end → action done)</td>
+              <td class="wf-cell"><div class="wf-track"><div class="wf-bar total" style="width:100%"></div></div></td>
+              <td class="num">660–930 ms</td>
+              <td data-i18n="bench.nTotal">Sub-second interactive loop</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
-    <!-- Interface Previews -->
-    <section class="section container" id="screenshots">
-      <div class="section-head">
-        <p class="eyebrow" data-i18n="ui.eyebrow">Interface &amp; Diagnostics</p>
-        <h2 data-i18n="ui.title">Product screenshots</h2>
-        <p data-i18n="ui.subtitle">Click any image to inspect full resolution.</p>
-      </div>
-
-      <figure class="figure-capsule">
-        <img class="zoomable" src="assets/dynamic-capsule.png" alt="SlimSkydive Dynamic Capsule" loading="lazy" />
-        <figcaption data-i18n="ui.fig1"><strong>Figure 1 — Dynamic Capsule (436×40pt).</strong> Collapses to a single top pill during live voice sessions and passes mouse clicks through while acting.</figcaption>
-      </figure>
-
-      <div class="ui-grid">
-        <figure class="figure-card">
-          <img class="zoomable" src="assets/hud-panel.jpg" alt="SlimSkydive Floating Control Bar" loading="lazy" />
-          <figcaption data-i18n="ui.fig2"><strong>Figure 2 — Floating Control Bar.</strong> Steady non-full-duplex default, explicit experimental duplex toggle, mode selector, and primary-display status.</figcaption>
-        </figure>
-        <figure class="figure-card">
-          <img class="zoomable" src="assets/debug-panel.jpg" alt="SlimSkydive Trace and Latency Inspector" loading="lazy" />
-          <figcaption data-i18n="ui.fig3"><strong>Figure 3 — Trace &amp; Latency Inspector (⌘D).</strong> Per-stage timing waterfall, SoM input frame preview, prompt log, and raw SSE output.</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <!-- Build & Safety -->
+    <!-- Quick Start -->
     <section class="section container" id="quickstart">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="qs.eyebrow">Build &amp; Run</p>
-        <h2 data-i18n="qs.title">Quick start</h2>
-        <p data-i18n="qs.subtitle">Requires macOS 14+ (macOS 26+ enables native SpeechAnalyzer) and Swift 6.0+.</p>
+        <p class="eyebrow" data-i18n="qs.eyebrow">Quick Start</p>
+        <h2 data-i18n="qs.title">Try SlimSkydive</h2>
+        <p data-i18n="qs.subtitle">Requires macOS 14+ (macOS 26+ enables native SpeechAnalyzer) and Swift 6.0+. Keys live in macOS Keychain or ~/.env and are never logged.</p>
       </div>
 
       <div class="qs-grid">
         <div class="code-card">
           <div class="code-head">
-            <span data-i18n="qs.c1Title">Prebuilt Release (v0.9.1)</span>
+            <span data-i18n="qs.c1Title">Download Release (v0.9.1)</span>
             <button class="copy-btn" type="button" data-copy="xattr -cr /Applications/SlimSkydive.app && open /Applications/SlimSkydive.app --args --debug" data-i18n="qs.copy">Copy</button>
           </div>
           <pre><code>xattr -cr /Applications/SlimSkydive.app
 open /Applications/SlimSkydive.app --args --debug</code></pre>
-          <p class="code-note" data-i18n="qs.c1Note">CI artifacts are ad-hoc signed; clear quarantine before first launch.</p>
+          <p class="code-note" data-i18n="qs.c1Note">CI builds are ad-hoc signed; clear quarantine before first launch.</p>
         </div>
 
         <div class="code-card">
           <div class="code-head">
-            <span data-i18n="qs.c2Title">Build &amp; Verify from Source</span>
+            <span data-i18n="qs.c2Title">Build from Source</span>
             <button class="copy-btn" type="button" data-copy="git clone https://github.com/Mosi-AI/SlimSkydive.git && cd SlimSkydive && swift run -c release SlimSkydiveChecks && ./scripts/build-app.sh" data-i18n="qs.copy">Copy</button>
           </div>
           <pre><code>git clone https://github.com/Mosi-AI/SlimSkydive.git
 cd SlimSkydive
 swift run -c release SlimSkydiveChecks
 ./scripts/build-app.sh</code></pre>
-          <p class="code-note" data-i18n="qs.c2Note">Supports DeepSeek, Codex, OpenAI WS, Claude, Gemini, Ollama, and OpenAI-compatible APIs.</p>
+          <p class="code-note" data-i18n="qs.c2Note">Supports DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible APIs, and local Ollama.</p>
         </div>
       </div>
 
       <div class="safety-note">
-        <span><strong data-i18n="qs.s1k">Double-tap Esc</strong> — <span data-i18n="qs.s1">0 ms emergency stop</span></span>
-        <span><strong data-i18n="qs.s2k">Mouse move &gt;210pt</strong> — <span data-i18n="qs.s2">instant manual takeover</span></span>
-        <span><strong data-i18n="qs.s3k">Password fields</strong> — <span data-i18n="qs.s3">hard-refused</span></span>
+        <span><strong data-i18n="qs.s1k">Double-tap Esc</strong> — <span data-i18n="qs.s1">immediate local stop</span></span>
+        <span><strong data-i18n="qs.s2k">Sharp mouse move</strong> — <span data-i18n="qs.s2">instant manual takeover</span></span>
+        <span><strong data-i18n="qs.s3k">Password fields</strong> — <span data-i18n="qs.s3">refused locally</span></span>
         <span><strong>⌃⌥ Space</strong> — <span data-i18n="qs.s4">toggle HUD / text input</span></span>
       </div>
     </section>
@@ -454,6 +402,7 @@ swift run -c release SlimSkydiveChecks
       <a href="https://github.com/Mosi-AI/SlimSkydive" target="_blank" rel="noreferrer">GitHub</a>
       <a href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1" target="_blank" rel="noreferrer">v0.9.1 Release</a>
       <a href="https://github.com/Mosi-AI/SlimSkydive/blob/main/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
+      <a href="https://github.com/Mosi-AI/SlimSkydive/blob/main/docs/RESEARCH.md" target="_blank" rel="noreferrer">RESEARCH.md</a>
       <a href="https://github.com/Mosi-AI/SlimSkydive/blob/main/README.zh-CN.md" target="_blank" rel="noreferrer">README (中文)</a>
     </div>
   </footer>
