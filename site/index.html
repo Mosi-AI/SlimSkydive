@@ -20,8 +20,9 @@
         <span>SlimSkydive</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
+        <a href="#compare" data-i18n="nav.compare">vs. Skydive</a>
         <a href="#demos" data-i18n="nav.demos">Demos</a>
-        <a href="#technical" data-i18n="nav.tech">Technical Points</a>
+        <a href="#technical" data-i18n="nav.tech">Design</a>
         <a href="#architecture" data-i18n="nav.architecture">Architecture</a>
         <a href="#benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
         <a href="#quickstart" data-i18n="nav.quickstart">Build</a>
@@ -32,7 +33,7 @@
           <span class="lang-opt" data-lang="zh">中文</span>
         </button>
         <a class="btn btn-ghost btn-sm" href="https://github.com/Mosi-AI/SlimSkydive" target="_blank" rel="noreferrer">GitHub</a>
-        <a class="btn btn-primary btn-sm" href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0" target="_blank" rel="noreferrer" data-i18n="nav.download">v0.9.0</a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1" target="_blank" rel="noreferrer" data-i18n="nav.download">v0.9.1</a>
       </div>
     </div>
   </header>
@@ -41,15 +42,15 @@
     <!-- Masthead -->
     <section class="hero container">
       <div class="hero-kicker">
-        <span data-i18n="hero.badge">v0.9.0 · macOS 14+ · Swift 6 Strict Concurrency · MIT License</span>
+        <span data-i18n="hero.badge">v0.9.1 · macOS 14+ · Swift 6 Strict Concurrency · MIT License</span>
       </div>
-      <h1 data-i18n="hero.title">A native real-time desktop co-pilot built on OS and visual invariants.</h1>
+      <h1 data-i18n="hero.title">Real-time desktop co-piloting — without the closed model or video stack.</h1>
       <p class="hero-sub" data-i18n="hero.subtitle">
-        SlimSkydive listens continuously, observes the Mac primary display at 30 fps, fuses Accessibility trees with on-device Apple Neural Engine vision, tracks dynamic canvas motion via Lucas-Kanade optical flow, and yields to user speech or mouse takeover in 0 ms — with zero app-specific hacks.
+        OpenAI Skydive proved real-time co-piloting works behind a proprietary model and WebRTC cloud stack. SlimSkydive moves hybrid grounding, 30 fps optical-flow tracking, causal memory, and deterministic safety to a native Swift 6 client — model-agnostic, sub-second, and auditable.
       </p>
       <div class="hero-cta">
         <a class="btn btn-primary btn-lg" href="#demos" data-i18n="hero.ctaDemos">Watch 1080p Demos</a>
-        <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0" target="_blank" rel="noreferrer" data-i18n="hero.ctaDownload">Download Release (v0.9.0)</a>
+        <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1" target="_blank" rel="noreferrer" data-i18n="hero.ctaDownload">Download Release (v0.9.1)</a>
         <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive" target="_blank" rel="noreferrer" data-i18n="hero.ctaSource">Source on GitHub</a>
       </div>
 
@@ -70,6 +71,53 @@
           <div class="stat-value">101<span>/101</span></div>
           <div class="stat-label" data-i18n="stats.checks">Deterministic contract checks</div>
         </div>
+      </div>
+    </section>
+
+    <!-- Skydive vs SlimSkydive -->
+    <section class="section container" id="compare">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="cmp.eyebrow">Architectural Positioning</p>
+        <h2 data-i18n="cmp.title">Skydive vs. SlimSkydive</h2>
+        <p data-i18n="cmp.subtitle">What OpenAI Skydive proved publicly, where closed stacks hit constraints, and how SlimSkydive solves each axis at the client layer.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="cmp.thAxis">Axis</th>
+              <th data-i18n="cmp.thSky">OpenAI Skydive (public / static clues)</th>
+              <th data-i18n="cmp.thSlim">SlimSkydive (native client architecture)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong data-i18n="cmp.a1">Grounding</strong></td>
+              <td data-i18n="cmp.s1">Continuous H.264 desktop video + keyframes, reliant on proprietary visual grounding (GPT-6.1 Terra).</td>
+              <td data-i18n="cmp.o1">Hybrid 3-channel grounding: AXUIElement (Z-order culling + 2D CSG #IDs) → ANE Vision OCR → on-demand zoomed ROI.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a2">Time &amp; Motion</strong></td>
+              <td data-i18n="cmp.s2">Cloud video ingestion observes transitions within network RTT and sampling rate limits.</td>
+              <td data-i18n="cmp.o2">System 1 / System 2 split: local 30 fps CoW ring + Lucas-Kanade tracking wakes the VLM once; EpistemicGate blocks blind clicks.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a3">Memory &amp; Causality</strong></td>
+              <td data-i18n="cmp.s3">Closed stateful cloud transceiver manages session video context and compaction.</td>
+              <td data-i18n="cmp.o3">Model-agnostic messages[] (thumbnail only on N−1), immutable receipts, and structured UIElementDelta diffs.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a4">Latency &amp; Openness</strong></td>
+              <td data-i18n="cmp.s4">Rebuilt serving stack, native audio tokens, and LiveKit WebRTC tied to one closed subscription.</td>
+              <td data-i18n="cmp.o4">Speech-phase parallel prewarm + compact SSE + IME-immune input: 660–930 ms across DeepSeek, Codex, Claude, Gemini, or Ollama.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="cmp.a5">Safety &amp; Auditability</strong></td>
+              <td data-i18n="cmp.s5">Cloud two-tier safeguards and physical takeover with opaque internal policy.</td>
+              <td data-i18n="cmp.o5">Deterministic local guardrails, CGMainDisplayID isolation, magic-tagged 0 ms double-Esc kill switch, ⌘D trace, and 101 frozen checks.</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -105,9 +153,9 @@
     <!-- Technical Points -->
     <section class="section container" id="technical">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="hl.eyebrow">Technical Key Points</p>
-        <h2 data-i18n="hl.title">Engineered for reliability without per-app patches</h2>
-        <p data-i18n="hl.subtitle">Every subsystem relies on general macOS window-server, Accessibility, optical-flow, and vision-tokenization invariants.</p>
+        <p class="eyebrow" data-i18n="hl.eyebrow">Five Architectural Decisions</p>
+        <h2 data-i18n="hl.title">First-principles design, not per-app patches</h2>
+        <p data-i18n="hl.subtitle">General OS window-server, optical-flow, memory, and safety invariants — plus an honest runtime boundary.</p>
       </div>
 
       <div class="principles-row">
@@ -367,7 +415,7 @@
       <div class="qs-grid">
         <div class="code-card">
           <div class="code-head">
-            <span data-i18n="qs.c1Title">Prebuilt Release (v0.9.0)</span>
+            <span data-i18n="qs.c1Title">Prebuilt Release (v0.9.1)</span>
             <button class="copy-btn" type="button" data-copy="xattr -cr /Applications/SlimSkydive.app && open /Applications/SlimSkydive.app --args --debug" data-i18n="qs.copy">Copy</button>
           </div>
           <pre><code>xattr -cr /Applications/SlimSkydive.app
@@ -404,7 +452,7 @@ swift run -c release SlimSkydiveChecks
     </div>
     <div class="footer-links">
       <a href="https://github.com/Mosi-AI/SlimSkydive" target="_blank" rel="noreferrer">GitHub</a>
-      <a href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0" target="_blank" rel="noreferrer">v0.9.0 Release</a>
+      <a href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1" target="_blank" rel="noreferrer">v0.9.1 Release</a>
       <a href="https://github.com/Mosi-AI/SlimSkydive/blob/main/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
       <a href="https://github.com/Mosi-AI/SlimSkydive/blob/main/README.zh-CN.md" target="_blank" rel="noreferrer">README (中文)</a>
     </div>
