@@ -34,7 +34,7 @@ jobs:
           swift --version
 
       - name: Run PlumeChecks architecture & safety regression suite
-        run: swift run PlumeChecks
+        run: swift run -c release PlumeChecks
 
       - name: Build signed Release PlumePilot.app bundle
         run: ./scripts/build-app.sh
