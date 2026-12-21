@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PlumePilot — Technical Overview &amp; Live Demos</title>
+  <meta name="description" content="Native Swift 6 real-time desktop co-pilot for macOS. Primary-display isolated, sub-second closed loop, zero app-specific hacks." />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <meta property="og:title" content="PlumePilot — Native macOS Real-Time Desktop Co-Pilot" />
+  <meta property="og:description" content="Technical overview, architecture, measured latency breakdown, and unedited 1080p 60fps demos." />
+  <meta property="og:image" content="assets/debug-panel.jpg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="navbar" id="top">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <img src="assets/logo.png" alt="PlumePilot" width="24" height="24" />
+        <span>PlumePilot</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#demos" data-i18n="nav.demos">Demos</a>
+        <a href="#technical" data-i18n="nav.tech">Technical Points</a>
+        <a href="#architecture" data-i18n="nav.architecture">Architecture</a>
+        <a href="#benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
+        <a href="#quickstart" data-i18n="nav.quickstart">Build</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="lang-toggle" id="langToggle" type="button" aria-label="Switch language">
+          <span class="lang-opt active" data-lang="en">EN</span>
+          <span class="lang-opt" data-lang="zh">中文</span>
+        </button>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/mosAI25/3skydive" target="_blank" rel="noreferrer">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/mosAI25/3skydive/releases/tag/v0.9.0" target="_blank" rel="noreferrer" data-i18n="nav.download">v0.9.0</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Masthead -->
+    <section class="hero container">
+      <div class="hero-kicker">
+        <span data-i18n="hero.badge">v0.9.0 · macOS 14+ · Swift 6 Strict Concurrency · MIT License</span>
+      </div>
+      <h1 data-i18n="hero.title">A native real-time desktop co-pilot built on OS and visual invariants.</h1>
+      <p class="hero-sub" data-i18n="hero.subtitle">
+        PlumePilot listens continuously, observes the Mac primary display at 30 fps, fuses Accessibility trees with on-device Apple Neural Engine vision, tracks dynamic canvas motion via Lucas-Kanade optical flow, and yields to user speech or mouse takeover in 0 ms — with zero app-specific hacks.
+      </p>
+      <div class="hero-cta">
+        <a class="btn btn-primary btn-lg" href="#demos" data-i18n="hero.ctaDemos">Watch 1080p Demos</a>
+        <a class="btn btn-secondary btn-lg" href="https://github.com/mosAI25/3skydive/releases/tag/v0.9.0" target="_blank" rel="noreferrer" data-i18n="hero.ctaDownload">Download Release (v0.9.0)</a>
+        <a class="btn btn-secondary btn-lg" href="https://github.com/mosAI25/3skydive" target="_blank" rel="noreferrer" data-i18n="hero.ctaSource">Source on GitHub</a>
+      </div>
+
+      <div class="stats-strip">
+        <div>
+          <div class="stat-value">660–930<span>ms</span></div>
+          <div class="stat-label" data-i18n="stats.e2e">End-to-end turn latency</div>
+        </div>
+        <div>
+          <div class="stat-value">30<span>fps</span></div>
+          <div class="stat-label" data-i18n="stats.tracking">Optical-flow tracking ring</div>
+        </div>
+        <div>
+          <div class="stat-value">1064×588</div>
+          <div class="stat-label" data-i18n="stats.vit">28×28 ViT-aligned upload</div>
+        </div>
+        <div>
+          <div class="stat-value">101<span>/101</span></div>
+          <div class="stat-label" data-i18n="stats.checks">Deterministic contract checks</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Demos -->
+    <section class="section container" id="demos">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="demos.eyebrow">Recorded Demonstrations</p>
+        <h2 data-i18n="demos.title">Unedited real-world screen recordings</h2>
+        <p data-i18n="demos.subtitle">Four 1080p 60 fps recordings with audio — continuous canvas tracking, web research, and IDE interaction.</p>
+      </div>
+
+      <div class="theater">
+        <div class="player-shell">
+          <video id="demoVideo" controls playsinline preload="metadata" poster="media/shellgame2-poster.jpg">
+            <source id="demoSource" src="media/shellgame2.mp4" type="video/mp4" />
+          </video>
+        </div>
+        <div class="player-meta">
+          <div>
+            <h3 id="demoTitle">Shell Game · Level 2 Continuous Tracking</h3>
+            <p id="demoDesc">Multi-round AUTO_REARM with 2×2 regularized Lucas-Kanade optical flow, resting-frame re-anchoring, and epistemic blind-click blocking.</p>
+          </div>
+          <div class="meta-pills">
+            <span class="pill" id="demoDuration">4:50</span>
+            <span class="pill" id="demoSize">1080p · 16 MB</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="demo-tabs" id="demoTabs" role="tablist" aria-label="Demo recordings"></div>
+    </section>
+
+    <!-- Technical Points -->
+    <section class="section container" id="technical">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="hl.eyebrow">Technical Key Points</p>
+        <h2 data-i18n="hl.title">Engineered for reliability without per-app patches</h2>
+        <p data-i18n="hl.subtitle">Every subsystem relies on general macOS window-server, Accessibility, optical-flow, and vision-tokenization invariants.</p>
+      </div>
+
+      <div class="principles-row">
+        <div class="principle">
+          <h3 data-i18n="p.p1t">Zero Case-Specific Hacks</h3>
+          <p data-i18n="p.p1d">No hardcoded CSS selectors, app-specific click offsets, or finite filler word lists.</p>
+        </div>
+        <div class="principle">
+          <h3 data-i18n="p.p2t">Primary-Display Invariant</h3>
+          <p data-i18n="p.p2d">Capture and synthetic input stay strictly inside CGMainDisplayID; secondary screens remain untouched.</p>
+        </div>
+        <div class="principle">
+          <h3 data-i18n="p.p3t">Monotonic Frozen Core</h3>
+          <p data-i18n="p.p3d">AppKit-free PlumeCore is verified by 101 headless FROZEN-A~X regression checks on every release.</p>
+        </div>
+      </div>
+
+      <div class="tech-grid">
+        <article class="tech-item">
+          <div class="tech-num">01</div>
+          <h3 data-i18n="hl.c1t">30 fps Optical-Flow Tracking</h3>
+          <p data-i18n="hl.c1d">30s / 560 changed-frame zero-copy CoW buffer, causal watermarks (causalEpisodeFloorMs), per-X-band 2×2 regularized Lucas-Kanade flow separating vertical lifts from lateral/arc swaps, and resting-frame ±18px re-anchoring.</p>
+        </article>
+        <article class="tech-item">
+          <div class="tech-num">02</div>
+          <h3 data-i18n="hl.c2t">Memory-Native Multi-Turn Loop</h3>
+          <p data-i18n="hl.c2d">Genuine messages[] threads retain only a 672×378 thumbnail on turn N−1 (older frames stripped). Read/write tool separation emits immutable semantic receipts and UIElementDelta diffs, with clearFirst support on single-line inputs.</p>
+        </article>
+        <article class="tech-item">
+          <div class="tech-num">03</div>
+          <h3 data-i18n="hl.c3t">3-Channel ClickChannel &amp; ViT Alignment</h3>
+          <p data-i18n="hl.c3d">Resolves AXUIElement (WindowServer Z-order culling + 2D CSG largest-free-surface solver) → ANE Vision ROI OCR (.sparseInterior fallback) → zoomed ROI click. Local 1344×756 capture scales to 1064×588 (38×21 patches) with 0..1000 rulers and a last-pointer reticle.</p>
+        </article>
+        <article class="tech-item">
+          <div class="tech-num">04</div>
+          <h3 data-i18n="hl.c4t">Balanced-Brace SSE Early-Stop</h3>
+          <p data-i18n="hl.c4d">Warm TLS to deepseek-flash (thinking disabled), compact null-free JSON (~25–35 tokens/turn), incremental JSON-close truncation, .none fast structured continuations, and automatic ReasoningEffort.none retry on empty responses.</p>
+        </article>
+        <article class="tech-item">
+          <div class="tech-num">05</div>
+          <h3 data-i18n="hl.c5t">Dual-Layer IME-Immune Input &amp; Speech</h3>
+          <p data-i18n="hl.c5d">Single-line text (≤160 UTF-16) dispatches hardware Unicode events (zero clipboard touch, surrogate-pair safe, bypasses CJK IME pre-edit); long/multiline blocks use transient transactional pasteboard restore. Defaults to steady non-full-duplex mode with opt-in experimental duplex.</p>
+        </article>
+        <article class="tech-item">
+          <div class="tech-num">06</div>
+          <h3 data-i18n="hl.c6t">Epistemic Safety Gate &amp; Loop Control</h3>
+          <p data-i18n="hl.c6d">Hard-blocks unverified blind clicks on automated watch turns. Single-round requests stop after 1 win/loss; explicit "watch": true or the HUD toggle triggers 0 ms AUTO_REARM. Dynamic cycles call resetLoopHistoryForNewObservedCycle() to prevent false LOOP_GUARD trips.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section class="section container" id="architecture">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="arch.eyebrow">System Architecture</p>
+        <h2 data-i18n="arch.title">High-level closed loop and 4-layer pipeline</h2>
+        <p data-i18n="arch.subtitle">Pure domain logic (PlumeCore) stays completely decoupled from macOS runtime services (PlumePilot).</p>
+      </div>
+
+      <div class="arch-high">
+        <div class="arch-label" data-i18n="arch.hlLabel">High-Level Closed Loop</div>
+        <div class="hl-flow">
+          <div class="hl-node">
+            <div class="hl-title" data-i18n="arch.hlUser">User</div>
+            <div class="hl-sub" data-i18n="arch.hlUserSub">Voice / Mouse / Double Esc</div>
+          </div>
+          <div class="hl-arrow" aria-hidden="true">→</div>
+          <div class="hl-node">
+            <div class="hl-title" data-i18n="arch.hlScreen">Primary Display</div>
+            <div class="hl-sub">CGMainDisplayID · 30 fps</div>
+          </div>
+          <div class="hl-arrow" aria-hidden="true">→</div>
+          <div class="hl-node accent">
+            <div class="hl-title" data-i18n="arch.hlPerceive">Perception &amp; Flow</div>
+            <div class="hl-sub" data-i18n="arch.hlPerceiveSub">AX + ANE Vision + Tracker</div>
+          </div>
+          <div class="hl-arrow" aria-hidden="true">→</div>
+          <div class="hl-node accent">
+            <div class="hl-title" data-i18n="arch.hlBrain">Memory &amp; VLM</div>
+            <div class="hl-sub" data-i18n="arch.hlBrainSub">messages[] + SSE JSON</div>
+          </div>
+          <div class="hl-arrow" aria-hidden="true">→</div>
+          <div class="hl-node">
+            <div class="hl-title" data-i18n="arch.hlSafety">Safety Gates</div>
+            <div class="hl-sub" data-i18n="arch.hlSafetySub">Policy + Epistemic + 0ms</div>
+          </div>
+          <div class="hl-arrow" aria-hidden="true">→</div>
+          <div class="hl-node">
+            <div class="hl-title" data-i18n="arch.hlExec">Execution &amp; HUD</div>
+            <div class="hl-sub" data-i18n="arch.hlExecSub">CGEvent + Capsule</div>
+          </div>
+        </div>
+        <div class="hl-return" data-i18n="arch.hlReturn">
+          Feedback: Executed actions immediately update the primary display; spoken barge-in or physical mouse movement (&gt;210pt) preempts the gate in 0 ms.
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="arch.thLayer">Layer</th>
+              <th data-i18n="arch.thMod">Modules</th>
+              <th data-i18n="arch.thRole">Technical Responsibility</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong data-i18n="arch.l1">1. Input &amp; Capture</strong></td>
+              <td><code>VoiceStream</code> <code>PrimaryScreenStream</code> <code>InputArbiter</code></td>
+              <td data-i18n="arch.r1">macOS 26+ SpeechAnalyzer / VAD with EntityGrounder hotword anchoring; 30 fps ScreenCaptureKit with 32×18 luma diff &amp; 30s CoW ring buffer; synthetic magic-number filter &amp; double-Esc emergency stop.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="arch.l2">2. Perception &amp; Tracking</strong></td>
+              <td><code>AXInspector</code> <code>VisionPerception</code> <code>ClickChannel</code> <code>SoMAnnotator</code> <code>TemporalObserver</code></td>
+              <td data-i18n="arch.r2">Z-Order occlusion culling &amp; 2D CSG click surfaces; ANE hardware-ROI OCR (.sparseInterior fallback); versioned #ID handles; 1064×588 SoM overlay with edge rulers &amp; reticle; 2×2 Lucas-Kanade optical flow &amp; dual-scale tracker.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="arch.l3">3. Memory &amp; Inference</strong></td>
+              <td><code>SessionController</code> <code>TurnStateMachine</code> <code>ModelRouter</code></td>
+              <td data-i18n="arch.r3">Genuine multi-turn messages[] with UIElementDelta receipts &amp; AUTO_REARM; dead-action guard &amp; dynamic cycle reset; DeepSeek SSE early-stop plus Codex, OpenAI WS, Claude, Gemini, Ollama, and OpenAI-compatible routing.</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="arch.l4">4. Gates &amp; Execution</strong></td>
+              <td><code>SafetyPolicy</code> <code>TemporalEpistemicGate</code> <code>ActionGate</code> <code>DesktopActuator</code> <code>CanopyOverlay</code></td>
+              <td data-i18n="arch.r4">Auto routine actions, hard-refused passwords, risky-action confirmation; blind-click hard block on watch turns; atomic preemption; Unicode-first typing &amp; phased trackpad scrolling; click-through Dynamic Capsule &amp; ⌘D inspector.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Benchmarks -->
+    <section class="section container" id="benchmarks">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="bench.eyebrow">Measured Latency</p>
+        <h2 data-i18n="bench.title">Per-stage timing breakdown</h2>
+        <p data-i18n="bench.subtitle">Apple Silicon Mac · 1920×1080 display · 1064×588 SoM upload · DeepSeek V4.1 Flash SSE (thinking disabled).</p>
+      </div>
+
+      <div class="bench-grid">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="bench.thStage">Stage</th>
+                <th class="wf-cell" data-i18n="bench.thRel">Relative</th>
+                <th class="num" data-i18n="bench.thTime">Range</th>
+                <th data-i18n="bench.thNote">Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="bench.r1">ASR settle after silence</td>
+                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:8%"></div></div></td>
+                <td class="num">24–67 ms</td>
+                <td data-i18n="bench.n1">Streamed live while speaking</td>
+              </tr>
+              <tr>
+                <td data-i18n="bench.r2">Snapshot + SoM encode</td>
+                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:4%"></div></div></td>
+                <td class="num">5–15 ms</td>
+                <td data-i18n="bench.n2">CoreGraphics + CoreText + JPEG</td>
+              </tr>
+              <tr>
+                <td data-i18n="bench.r3">AX + ANE Vision (prewarmed)</td>
+                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:1%"></div></div></td>
+                <td class="num">0 ms</td>
+                <td data-i18n="bench.n3">150–270 ms on un-prewarmed continuations</td>
+              </tr>
+              <tr>
+                <td data-i18n="bench.r4">Model TTFT</td>
+                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:55%"></div></div></td>
+                <td class="num">220–573 ms</td>
+                <td data-i18n="bench.n4">Fast structured continuations (effort: none)</td>
+              </tr>
+              <tr>
+                <td data-i18n="bench.r5">Streamed JSON generation</td>
+                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:20%"></div></div></td>
+                <td class="num">95–175 ms</td>
+                <td data-i18n="bench.n5">Null-free contract + balanced-brace early-stop</td>
+              </tr>
+              <tr>
+                <td data-i18n="bench.r6">Safety gate + execution</td>
+                <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:28%"></div></div></td>
+                <td class="num">69–260 ms</td>
+                <td data-i18n="bench.n6">Hotkey ~69ms, click ~105–150ms, scroll/type ~140–260ms</td>
+              </tr>
+              <tr class="total-row">
+                <td data-i18n="bench.rTotal">End-to-end turn total</td>
+                <td class="wf-cell"><div class="wf-track"><div class="wf-bar total" style="width:100%"></div></div></td>
+                <td class="num">660–930 ms</td>
+                <td data-i18n="bench.nTotal">Speech end to desktop action completed</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="delta-strip">
+          <div class="delta-item">
+            <div class="delta-big">~10×</div>
+            <div class="delta-title" data-i18n="bench.d1t">Model inference speedup</div>
+            <div class="delta-sub">5.8–6.5 s → 470–675 ms</div>
+          </div>
+          <div class="delta-item">
+            <div class="delta-big">~8×</div>
+            <div class="delta-title" data-i18n="bench.d2t">End-to-end speedup</div>
+            <div class="delta-sub">6.8 s+ → 660–930 ms</div>
+          </div>
+          <div class="delta-item">
+            <div class="delta-big">20–65+</div>
+            <div class="delta-title" data-i18n="bench.d3t">Canvas / non-AX #IDs</div>
+            <div class="delta-sub" data-i18n="bench.d3s">Up from 0–1 blind hits</div>
+          </div>
+          <div class="delta-item">
+            <div class="delta-big">31 s</div>
+            <div class="delta-title" data-i18n="bench.d4t">Cold release check suite</div>
+            <div class="delta-sub">101 / 101 FROZEN-A~X</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interface Previews -->
+    <section class="section container" id="screenshots">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="ui.eyebrow">Interface &amp; Diagnostics</p>
+        <h2 data-i18n="ui.title">Product screenshots</h2>
+        <p data-i18n="ui.subtitle">Click any image to inspect full resolution.</p>
+      </div>
+
+      <figure class="figure-capsule">
+        <img class="zoomable" src="assets/dynamic-capsule.png" alt="PlumePilot Dynamic Capsule" loading="lazy" />
+        <figcaption data-i18n="ui.fig1"><strong>Figure 1 — Dynamic Capsule (436×40pt).</strong> Collapses to a single top pill during live voice sessions and passes mouse clicks through while acting.</figcaption>
+      </figure>
+
+      <div class="ui-grid">
+        <figure class="figure-card">
+          <img class="zoomable" src="assets/hud-panel.jpg" alt="PlumePilot Floating Control Bar" loading="lazy" />
+          <figcaption data-i18n="ui.fig2"><strong>Figure 2 — Floating Control Bar.</strong> Steady non-full-duplex default, explicit experimental duplex toggle, mode selector, and primary-display status.</figcaption>
+        </figure>
+        <figure class="figure-card">
+          <img class="zoomable" src="assets/debug-panel.jpg" alt="PlumePilot Trace and Latency Inspector" loading="lazy" />
+          <figcaption data-i18n="ui.fig3"><strong>Figure 3 — Trace &amp; Latency Inspector (⌘D).</strong> Per-stage timing waterfall, SoM input frame preview, prompt log, and raw SSE output.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Build & Safety -->
+    <section class="section container" id="quickstart">
+      <div class="section-head">
+        <p class="eyebrow" data-i18n="qs.eyebrow">Build &amp; Run</p>
+        <h2 data-i18n="qs.title">Quick start</h2>
+        <p data-i18n="qs.subtitle">Requires macOS 14+ (macOS 26+ enables native SpeechAnalyzer) and Swift 6.0+.</p>
+      </div>
+
+      <div class="qs-grid">
+        <div class="code-card">
+          <div class="code-head">
+            <span data-i18n="qs.c1Title">Prebuilt Release (v0.9.0)</span>
+            <button class="copy-btn" type="button" data-copy="xattr -cr /Applications/PlumePilot.app && open /Applications/PlumePilot.app --args --debug" data-i18n="qs.copy">Copy</button>
+          </div>
+          <pre><code>xattr -cr /Applications/PlumePilot.app
+open /Applications/PlumePilot.app --args --debug</code></pre>
+          <p class="code-note" data-i18n="qs.c1Note">CI artifacts are ad-hoc signed; clear quarantine before first launch.</p>
+        </div>
+
+        <div class="code-card">
+          <div class="code-head">
+            <span data-i18n="qs.c2Title">Build &amp; Verify from Source</span>
+            <button class="copy-btn" type="button" data-copy="git clone https://github.com/mosAI25/3skydive.git && cd 3skydive && swift run -c release PlumeChecks && ./scripts/build-app.sh" data-i18n="qs.copy">Copy</button>
+          </div>
+          <pre><code>git clone https://github.com/mosAI25/3skydive.git
+cd 3skydive
+swift run -c release PlumeChecks
+./scripts/build-app.sh</code></pre>
+          <p class="code-note" data-i18n="qs.c2Note">Supports DeepSeek, Codex, OpenAI WS, Claude, Gemini, Ollama, and OpenAI-compatible APIs.</p>
+        </div>
+      </div>
+
+      <div class="safety-note">
+        <span><strong data-i18n="qs.s1k">Double-tap Esc</strong> — <span data-i18n="qs.s1">0 ms emergency stop</span></span>
+        <span><strong data-i18n="qs.s2k">Mouse move &gt;210pt</strong> — <span data-i18n="qs.s2">instant manual takeover</span></span>
+        <span><strong data-i18n="qs.s3k">Password fields</strong> — <span data-i18n="qs.s3">hard-refused</span></span>
+        <span><strong>⌃⌥ Space</strong> — <span data-i18n="qs.s4">toggle HUD / text input</span></span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <div class="footer-left">
+      <img src="assets/logo.png" alt="PlumePilot" width="20" height="20" />
+      <span>PlumePilot · MIT License</span>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/mosAI25/3skydive" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="https://github.com/mosAI25/3skydive/releases/tag/v0.9.0" target="_blank" rel="noreferrer">v0.9.0 Release</a>
+      <a href="https://github.com/mosAI25/3skydive/blob/main/ARCHITECTURE.md" target="_blank" rel="noreferrer">ARCHITECTURE.md</a>
+      <a href="https://github.com/mosAI25/3skydive/blob/main/README.zh-CN.md" target="_blank" rel="noreferrer">README (中文)</a>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+    <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Close">×</button>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -10,6 +10,7 @@
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#快速开始)
 [![Swift](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138?style=flat-square)](#系统架构)
+[![官网](https://img.shields.io/badge/项目官网-在线演示视频-24DBB8?style=flat-square)](https://mosai25.github.io/3skydive/)
 [![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0)
 [![Latency](https://img.shields.io/badge/端到端延迟-660--930ms-10B981?style=flat-square)](#性能实测)
 [![Checks](https://img.shields.io/badge/PlumeChecks-101%20Passed-059669?style=flat-square)](#2-从源码编译与验证)
@@ -17,7 +18,7 @@
 
 [English](README.md) · **简体中文**
 
-[下载 Release](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0) · [架构文档](ARCHITECTURE.md) · [技术调研](docs/RESEARCH.md) · [快速开始](#快速开始)
+[官网与视频演示](https://mosai25.github.io/3skydive/#demos) · [下载 Release](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0) · [架构文档](ARCHITECTURE.md) · [技术调研](docs/RESEARCH.md) · [快速开始](#快速开始)
 
 </div>
 
@@ -48,6 +49,8 @@
 ---
 
 ## 界面预览
+
+> **完整 4 段 1080p 60 fps 实拍演示视频**（三仙归洞 Lv 1 / Lv 2、Chrome 与 arXiv 论文、VS Code 实时编程）请前往 **[项目官网演示区](https://mosai25.github.io/3skydive/#demos)** 观看。
 
 <div align="center">
 

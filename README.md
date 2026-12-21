@@ -10,6 +10,7 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138?style=flat-square)](#architecture)
+[![Website](https://img.shields.io/badge/Live%20Site-Demo%20%26%20Videos-24DBB8?style=flat-square)](https://mosai25.github.io/3skydive/)
 [![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0)
 [![Latency](https://img.shields.io/badge/E2E%20Latency-660--930ms-10B981?style=flat-square)](#performance)
 [![Checks](https://img.shields.io/badge/PlumeChecks-101%20Passed-059669?style=flat-square)](#build-from-source)
@@ -17,7 +18,7 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Releases](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0) · [Architecture](ARCHITECTURE.md) · [Research Notes](docs/RESEARCH.md) · [Quick Start](#quick-start)
+[Live Site & Video Demos](https://mosai25.github.io/3skydive/#demos) · [Releases](https://github.com/mosAI25/3skydive/releases/tag/v0.9.0) · [Architecture](ARCHITECTURE.md) · [Research Notes](docs/RESEARCH.md) · [Quick Start](#quick-start)
 
 </div>
 
@@ -48,6 +49,8 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 ---
 
 ## Preview
+
+> **Watch all 4 full 1080p 60 fps demo recordings** (Shell Game Lv 1 & Lv 2, Chrome & arXiv PDF, VS Code) on the **[Live Project Site](https://mosai25.github.io/3skydive/#demos)**.
 
 <div align="center">
 
