@@ -4,65 +4,47 @@
 
 # SlimSkydive
 
-**Open, native, sub-second desktop co-piloting for macOS — without locking you into a closed model or video stack.**
-
-Swift 6 Strict Concurrency · System 1 / System 2 Split · Model-Agnostic · Local Deterministic Safety
+**A fast, open-source macOS desktop co-pilot that works with the model of your choice.**
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#quick-start)
-[![Swift](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138?style=flat-square)](#architecture)
-[![Website](https://img.shields.io/badge/Live%20Site-Demos%20%26%20Overview-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/)
+[![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)](#architecture)
+[![Demos](https://img.shields.io/badge/Live%20Demos-1080p%2060fps-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/#demos)
 [![Release](https://img.shields.io/badge/Release-v0.9.1-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1)
-[![Latency](https://img.shields.io/badge/E2E%20Latency-660--930ms-10B981?style=flat-square)](#performance)
-[![Checks](https://img.shields.io/badge/SlimSkydiveChecks-101%20Passed-059669?style=flat-square)](#2-build-from-source)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Live Site & Video Demos](https://mosi-ai.github.io/SlimSkydive/#demos) · [Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1) · [Skydive vs. SlimSkydive](#skydive-vs-slimskydive) · [Architecture](ARCHITECTURE.md) · [Research Notes](docs/RESEARCH.md)
+[Watch Demos](https://mosi-ai.github.io/SlimSkydive/#demos) · [Download](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1) · [Design](#how-its-designed) · [Architecture](#architecture) · [Technical Reference](ARCHITECTURE.md) · [Research](docs/RESEARCH.md)
 
 </div>
 
 ---
 
-OpenAI **Skydive** showed that real-time desktop co-piloting works — by always staying ready for the next signal. It achieved that speed by rebuilding the inference stack around a proprietary model (`GPT-6.1 Terra`), native audio tokens, and a closed WebRTC video pipeline.
+SlimSkydive is a native macOS desktop co-pilot built in Swift 6. Start a session, speak normally or type a request, and it watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse.
 
-**SlimSkydive takes the complementary path.** Rather than patching around slow screenshot polling or trying to clone a closed cloud stack, it moves **grounding, 30 fps temporal perception, causal memory, and deterministic safety** into a pure native Swift 6 client. The result is an open, auditable, sub-second co-pilot that works with DeepSeek, Codex, OpenAI, Claude, Gemini, or local Ollama models.
-
-> **Scope & Honesty**: Every statement about OpenAI Skydive below cites publicly released documentation, the GPT-6.1 Terra System Card appendix, and static client clues compiled in [docs/RESEARCH.md](docs/RESEARCH.md) — no speculation about closed server internals. Cloud VLMs run at ~0.5–1.5 Hz and are well-suited to desktop workflows, discrete/turn-based tasks, and *local 30 fps watch → single decision* problems; they are **not** designed for 60 fps reflex/action games without a dedicated on-device control policy.
-
----
-
-## Skydive vs. SlimSkydive
-
-| Axis | OpenAI Skydive *(public docs / static clues)* | Structural Constraint | How SlimSkydive Improves or Complements It |
-|---|---|---|---|
-| **Grounding**<br/>*Hitting the right target* | Continuous H.264 desktop video stream plus keyframe fallback, backed by proprietary visual grounding (`GPT-6.1 Terra`). | General VLMs viewing compressed video frames miss small text, unlabelled icons, and occluded controls. | **Hybrid 3-Channel Grounding**: `AXUIElement` with Z-order occlusion culling and 2D CSG largest-free-surface `#ID` handles → parallel Apple Neural Engine OCR on canvas/sparse-AX apps → high-res ROI `zoom` before clicking tiny targets. |
-| **Time & Motion**<br/>*Handling fast visual change* | Cloud-side video ingestion observes animations and transitions within round-trip RTT and sampling limits. | Millisecond swaps and transient reveals slip past low-rate sampling, and ungrounded VLMs tend to guess. | **System 1 / System 2 Split**: On-device 30 fps `ScreenCaptureKit` ring buffer (`30s` CoW) runs Lucas-Kanade optical flow and bidirectional verification locally, waking the cloud VLM once at settle time. **`TemporalEpistemicGate`** hard-blocks blind clicks when confidence isn't earned. |
-| **Memory & Causality**<br/>*Knowing what actually happened* | Stateful cloud transceiver maintains long-session video context and compaction behind a closed service. | Stateless third-party APIs either lose continuity or bloat TTFT with stacked screenshots, with no proof an action took effect. | **Model-Agnostic Causal Memory**: Genuine multi-turn `messages[]` (retaining a compact `672×378` visual anchor only on turn `N−1`) paired with immutable action receipts and structured `UIElementDelta` before/after diffs. |
-| **Latency & Openness**<br/>*Not locked to one vendor* | Custom serving stack, native audio tokens, and LiveKit WebRTC (`WARP`-style handshake optimizations) yield 17×–26× gains over legacy CUA. | Tied to one closed model, subscription, and macOS 26+ pipeline; switching models collapses back to 5–15 s/step turn-based polling. | **Client-Side Critical-Path Parallelism**: Prewarms AX, ANE Vision, and TLS during speech (`0 ms` extra perception wait after endpointing), streams compact null-free plans with early-stop, and uses IME-immune native input — **`660–930 ms` end-to-end** across open & commercial models. |
-| **Safety & Auditability**<br/>*Trusting execution* | Cloud two-tier real-time safeguards, mandatory confirmations, and physical input preemption (closed policy). | Opaque moderation cannot be audited locally; multi-monitor bleed and self-triggered interrupts are hard to diagnose. | **Local Deterministic Guardrails & White-Box Trace**: Hard password refusal and risky-action prompts enforced locally; strict `CGMainDisplayID` primary-display isolation; magic-tagged physical input arbitration (`0 ms` double-`Esc` kill switch); built-in `⌘D` waterfall trace and **101 headless regression checks**. |
+OpenAI's Skydive showed what real-time desktop assistance feels like when a system stays continuously ready for the next signal, powered by a proprietary model, native audio tokens, and a closed WebRTC pipeline. SlimSkydive brings that same responsiveness to an open client. Perception, motion tracking, grounding, and safety run locally on your Mac, leaving the cloud model free to be swapped between DeepSeek, Codex, OpenAI, Claude, Gemini, or a local Ollama instance.
 
 ---
 
 ## Preview
 
-> **Watch all 4 unedited 1080p 60 fps recordings** (Shell Game Lv 1 & Lv 2, Chrome & arXiv PDF, VS Code) on the **[Live Project Site](https://mosi-ai.github.io/SlimSkydive/#demos)**.
+Four unedited 1080p 60 fps recordings — continuous cup-tracking games (Levels 1 and 2), Chrome and arXiv PDF workflows, and live VS Code collaboration — are available on the **[project website](https://mosi-ai.github.io/SlimSkydive/#demos)**.
 
 <div align="center">
 
-**Dynamic Capsule** — collapses to a `436×40pt` click-through pill during live voice sessions
+**Dynamic Capsule** — collapses to a compact, click-through bar during active voice sessions
 
 <img src="docs/assets/dynamic-capsule.png" width="436" alt="SlimSkydive Dynamic Capsule" />
 
 <br/><br/>
 
-**Floating Control Bar** — steady non-full-duplex default, opt-in experimental duplex toggle, and mode selector
+**Control Bar** — steady voice by default, an opt-in full-duplex toggle, and execution modes
 
-<img src="docs/assets/hud-panel.jpg" width="680" alt="SlimSkydive Floating Control Bar" />
+<img src="docs/assets/hud-panel.jpg" width="680" alt="SlimSkydive Control Bar" />
 
 <br/><br/>
 
-**Real-Time Trace & Latency Inspector (`⌘D`)** — per-stage waterfall, live SoM frame preview, and raw SSE output
+**Trace & Latency Inspector (`⌘D`)** — per-stage timing waterfall, annotated screen frame, and streamed model output
 
 <img src="docs/assets/debug-panel.jpg" width="760" alt="SlimSkydive Trace and Latency Inspector" />
 
@@ -70,15 +52,51 @@ OpenAI **Skydive** showed that real-time desktop co-piloting works — by always
 
 ---
 
-## Five Architectural Decisions
+## How It Compares to Skydive
 
-Instead of accumulating per-app fixes, SlimSkydive is organized around five orthogonal invariants (full implementation details live in [ARCHITECTURE.md](ARCHITECTURE.md)):
+The comparison below draws only on OpenAI's published Skydive documentation, the GPT-6.1 Terra System Card appendix, and static client metadata reviewed in [docs/RESEARCH.md](docs/RESEARCH.md).
 
-1. **System 1 Local Observation / System 2 Cloud Reasoning** — Continuous motion is measured on-device at 30 fps (`PrimaryScreenStream` + `TemporalObserver` + `TemporalEpistemicGate`); the cloud VLM only reasons when a causal event settles or the user speaks.
-2. **Unified Hybrid Perception in `0..1000` Space** — Native Accessibility, WindowServer Z-order, ANE Vision OCR, and zoomed ROI crops share one normalized coordinate frame and ViT-aligned upload geometry (`1064×588` = `38×21` patches of `28×28`, ~33% fewer visual tokens with no padding).
-3. **Causal Turn Memory Without Screenshot Bloat** — Every turn passes real `messages[]` context (one `N−1` thumbnail, older images stripped), read/write tool separation, and structured `UIElementDelta` outcomes — replacing stateless prompt patches.
-4. **Zero-Wait Critical Path Over Standard Protocols** — Perception and TLS warm up during speech; compact streaming payloads terminate at brace closure. We deliberately avoid wrapping HTTP/2 VLMs in WebRTC where transcoding and jitter buffers would only add `50–120 ms` of latency.
-5. **Deterministic Control & Frozen-Core Verification** — `SafetyPolicy`, `CGMainDisplayID` clamping, and synthetic-event magic-number filtering keep the user unconditionally in command. Pure domain logic (`SlimSkydiveCore`) carries zero AppKit dependency and is locked by **101 append-only regression checks (`FROZEN-A ~ FROZEN-X`)**.
+| | OpenAI Skydive | SlimSkydive |
+|---|---|---|
+| **Targeting** | Continuous compressed video stream backed by a proprietary grounding model. | Combines occlusion-aware Accessibility geometry, on-device OCR for sparse or canvas UIs, and zoomed crops before clicking small targets. |
+| **Fast motion** | Observed server-side within video sampling limits and network latency. | Tracked continuously on-device so the model reasons once the scene settles — with a confidence gate that blocks blind guesses. |
+| **Context & causality** | Stateful cloud transceiver managing long-session video history. | Compact multi-turn memory carrying only the most recent frame as an anchor, plus action receipts and structured before/after UI diffs. |
+| **Stack & speed** | Custom inference stack, native audio tokens, and LiveKit WebRTC. | Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech, reaching 660–930 ms end to end across pluggable models. |
+| **Safety & control** | Two-tier cloud safeguards and physical input preemption. | Local password refusal, risky-action prompts, strict primary-display isolation, OS-level separation of real vs. synthetic input, and a full trace inspector. |
+
+---
+
+## How It's Designed
+
+Most of the interesting work in a desktop assistant happens outside the model prompt. These are the decisions that shape SlimSkydive — and the tradeoffs behind them.
+
+### Observe locally, reason occasionally
+
+A desktop changes at 30 to 60 frames per second, while cloud vision models respond at roughly 0.5 to 1.5 Hz. Streaming every frame to the cloud costs bandwidth and latency and still misses brief visual transitions. SlimSkydive splits the loop in two: continuous frame observation, change detection, and motion tracking run entirely on the Mac, and the cloud model wakes up only when you speak or a moving scene settles. The deliberate tradeoff is scope — this architecture shines on everyday desktop workflows, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.
+
+### Refuse to guess when continuity breaks
+
+Vision models rarely say "I lost track." When an animation blurs, frames drop, or an object disappears behind another, they still emit a plausible coordinate. SlimSkydive separates confidence in *what was observed* from planning *what to do next*. If continuity was not solidly maintained through a motion sequence, execution pauses and asks for a fresh look instead of clicking blindly. You give up a few speculative attempts in exchange for behavior you can trust.
+
+### Ground targets structurally, then check visually
+
+Raw pixel coordinates drift across Retina displays, overlapping windows, and small text; pure Accessibility trees disappear inside canvases, games, and custom-drawn shells. SlimSkydive merges both behind one target model: Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface, sparse regions run on-device Neural Engine OCR in parallel, and tiny ambiguous targets are zoomed in before committing. Every subsequent frame also marks where the previous pointer action actually landed, giving the model simple visual feedback to correct misses on icon-only or canvas UIs.
+
+### Keep memory compact and causal
+
+Single-screenshot loops forget what they just tried and keep repeating failed clicks; appending every historical screenshot inflates latency and blurs which image is current. SlimSkydive maintains genuine multi-turn history while capping visual state to a single compact anchor from the preceding turn. Read-only inspection (zooming, observing) stays distinct from actions that change the screen. After each step, the model receives an action receipt alongside a structured before/after UI diff, making it clear whether an action worked and curbing useless loops.
+
+### Parallelize the critical path — and wait on WebRTC
+
+Real-time voice demos often reach for WebRTC by default. On an HTTP/2 image-text model where screen frames and microphone audio already live in the same process memory, inserting RTP encoding, jitter buffers, and server-side frame extraction only adds latency. SlimSkydive optimizes the path that actually matters today: warming up perception and network connections while you finish speaking, and streaming compact action plans that begin settling immediately. WebRTC belongs in the roadmap for end-to-end native audio/video models, where UDP and Opus can bypass local speech transcription and TCP head-of-line blocking altogether.
+
+### Put the user ahead of every in-flight task
+
+An asynchronous assistant will eventually try to act on an outdated screen unless old work can be invalidated cleanly. SlimSkydive stamps observations, plans, and actions with monotonic generation numbers so any mid-flight shift in the screen or your intent cancels stale execution before it touches the desktop. Physical mouse and keyboard events are tagged separately from synthetic ones at the OS level, so the assistant never interrupts itself — while your stop words, double-`Esc`, or a sharp move of the mouse take over locally with zero network round-trip. Sometimes that throws away a nearly finished turn; that is the right side to err on.
+
+### Ground local voice in what's on screen
+
+On-device speech recognition keeps audio private and fast, though it can stumble on domain jargon and homophones. SlimSkydive feeds visible labels from the active screen and phonetic alternatives into intent resolution, letting screen context clear up ambiguous words. It also defaults to steady turn-taking rather than firing speculative cloud requests mid-sentence, keeping full-duplex listening as an opt-in experiment. Short, isolated cross-language commands still trail native audio-token models — a gap noted openly in the roadmap. Beneath all of this, core rules for geometry, occlusion, tracking, safety, and state live in a UI-free Swift module guarded by deterministic headless checks, so the system stays easy to reason about as it grows.
 
 ---
 
@@ -88,204 +106,171 @@ Instead of accumulating per-app fixes, SlimSkydive is organized around five orth
 
 ```mermaid
 flowchart LR
-    User["User (Voice / Mouse / Double Esc)"]
-    Screen["Mac Primary Display (CGMainDisplayID)"]
-    Perceive["System 1: Hybrid Perception & 30 fps Flow"]
-    Agent["System 2: Causal Memory & Any VLM"]
-    Safety["Deterministic Safety & Epistemic Gate"]
-    Act["Native Execution & HUD"]
+    User["User (Voice / Mouse / Stop)"]
+    Screen["Primary Display"]
+    S1["On-Device Perception & Tracking"]
+    S2["Multi-Turn Planner (Any VLM)"]
+    Gate["Safety, Confidence & Generation Gates"]
+    Act["Native Input & Visual Feedback"]
 
-    User -->|"Voice intent"| Agent
-    User -->|"0ms stop / interrupt / takeover"| Safety
-    Screen -->|"30 fps frames + AX tree"| Perceive
-    Perceive -->|"SoM frame / #IDs / settled tracks"| Agent
-    Agent -->|"Action plan"| Safety
-    Safety -->|"Approved"| Act
+    User -->|"Intent"| S2
+    User -->|"0 ms stop / takeover"| Gate
+    Screen -->|"Frames + semantic tree"| S1
+    S1 -->|"Targets / settled events"| S2
+    S2 -->|"Action plan"| Gate
+    Gate -->|"Approved"| Act
     Act -->|"Pointer / keys / scroll"| Screen
-    Act -->|"Status / visual overlay"| User
+    Act -->|"Status / overlay"| User
 ```
 
-### Detailed Dataflow & Control Loop
+### Control Loop
 
 ```mermaid
 flowchart TB
-    subgraph Input["1. Input & Capture"]
-        Mic["AVAudioEngine Mic Stream"] --> Voice["VoiceStream (SpeechAnalyzer / Word-Confirm Barge-in / EntityGrounder)"]
-        Display["Mac Primary Display (CGMainDisplayID)"] --> SCK["PrimaryScreenStream (30 fps / 32x18 Luma / 30s CoW Ring)"]
-        Phys["Physical Input / Double Esc"] --> Arbiter["InputArbiter (Synthetic-Event Filter)"]
+    subgraph Input["1. Input & Isolation"]
+        Mic["Microphone"] --> Voice["Streaming ASR & Screen Grounding"]
+        Display["Mac Primary Display"] --> Capture["Screen Stream & Change Gate"]
+        Phys["Physical Input / Emergency Stop"] --> Arbiter["Physical vs. Synthetic Arbiter"]
     end
 
-    subgraph Perception["2. Hybrid Perception & Temporal Engine (System 1)"]
-        AX["AXInspector (Z-Order Culling / 2D CSG)"]
-        Vision["VisionPerception (ANE ROI / .sparseInterior OCR)"]
-        Cache["WorldStateCache + ClickChannel (Versioned #ID Handles)"]
-        SoM["SoMAnnotator (1064x588 / #ID / Rulers / Reticle)"]
-        Temporal["TemporalObserver (2x2 Lucas-Kanade Flow / Dual-Scale Tracker)"]
+    subgraph S1["2. Perception & Motion (On-Device)"]
+        AX["Accessibility & Z-Order Occlusion"]
+        OCR["On-Device OCR / Layout"]
+        Targets["Versioned Target Store"]
+        Overlay["Annotated Frame & Last-Click Marker"]
+        Motion["Motion & Continuity Tracker"]
     end
 
-    subgraph Brain["3. Orchestration, Memory & Inference (System 2)"]
-        Session["SessionController (messages[] / UIElementDelta / AUTO_REARM)"]
-        SM["TurnStateMachine (Dead Actions / LOOP_GUARD / Cycle Reset)"]
-        Router["ModelRouter (DeepSeek SSE / Codex / OpenAI WS / Claude / Gemini / Ollama)"]
+    subgraph S2["3. Planning & Memory (Cloud or Local VLM)"]
+        Session["Multi-Turn Session, UI Diffs & Loop Guard"]
+        Router["Streaming Model Router"]
     end
 
-    subgraph Exec["4. Safety Gates & Native Execution"]
-        Policy["SafetyPolicy (Auto / Password Refuse / Risk Prompt)"]
-        Epistemic["TemporalEpistemicGate (Blind-Click Blocker)"]
-        Gate["ActionGate (Atomic Execution & Preemption)"]
-        Actuator["DesktopActuator (CGEvent / IME-Immune Input / Phased Scroll)"]
-        HUD["Dynamic Capsule HUD + CanopyOverlay (Click-Through)"]
-        Debug["DebugPanelView (Cmd+D Trace Inspector)"]
+    subgraph Exec["4. Gates & Execution"]
+        Policy["Local Safety Policy"]
+        Epistemic["Confidence Gate"]
+        Fence["Generation Execution Gate"]
+        Actuator["IME-Immune Native Input"]
+        HUD["Capsule HUD & Click-Through Overlay"]
     end
 
     Display --> AX
-    SCK --> Vision
-    SCK --> Temporal
-    AX --> Cache
-    Vision --> Cache
-    Cache --> SoM
-    SoM -->|"Frame + #ID table"| Session
-    Temporal -->|"Causal watermark / settled tracks"| Session
-    Voice -->|"ASR text / hotword grounding"| Session
-    Session <--> SM
-    Session <-->|"1064x588 frame + N-1 thumb / SSE"| Router
+    Capture --> OCR
+    Capture --> Motion
+    AX --> Targets
+    OCR --> Targets
+    Targets --> Overlay
+    Overlay -->|"Frame + targets"| Session
+    Motion -->|"Settled state"| Session
+    Voice -->|"Transcript + alternatives"| Session
+    Session <-->|"Compact context / streamed plan"| Router
     Session --> Policy
     Session --> Epistemic
-    Temporal --> Epistemic
-    Policy --> Gate
-    Epistemic --> Gate
-    Voice -->|"Phase-1 Freeze / stop words"| Gate
-    Arbiter -->|"0ms stop / manual takeover"| Gate
-    Gate --> Actuator
-    Gate --> HUD
+    Motion --> Epistemic
+    Policy --> Fence
+    Epistemic --> Fence
+    Voice -->|"Local stop / interrupt"| Fence
+    Arbiter -->|"Instant takeover"| Fence
+    Fence --> Actuator
+    Fence --> HUD
     Actuator -->|"Drive primary display"| Display
-    Session --> Debug
 ```
 
-### Repository Layout
-
-```text
-SlimSkydive/
-├── .github/workflows/             # macOS arm64 release CI & GitHub Pages deployment
-├── Package.swift                  # Swift 6.0 (SlimSkydiveCore / SlimSkydive / SlimSkydiveChecks)
-├── ARCHITECTURE.md                # Deep-dive system & real-time control loop documentation
-├── Resources/Info.plist           # Bundle metadata & macOS TCC usage descriptions
-├── Sources/
-│   ├── SlimSkydiveCore/           # AppKit-free domain core (Geometry, 2D CSG, ClickChannel, TemporalObservation, Safety, State Machine)
-│   ├── SlimSkydive/               # Native macOS runtime (ScreenCaptureKit, AX/Vision, Voice, ModelRouter, Actuator, HUD, Debug)
-│   └── SlimSkydiveChecks/         # 101 headless deterministic checks (FROZEN-A ~ FROZEN-X)
-├── docs/
-│   ├── RESEARCH.md                # Primary-source study of OpenAI Skydive & open-source peers
-│   └── assets/                    # App icon and interface preview captures
-├── site/                          # Minimal bilingual project site + 1080p 60 fps demo media
-└── scripts/                       # build-app.sh (build/sign/pack) & icon.swift
-```
+Implementation constants, coordinate schemas, and module-by-module details live in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
 ## Performance
 
-Measured on **Apple Silicon Mac** (`1920×1080` primary display, local `1344×756`, cloud upload `1064×588`, **DeepSeek V4.1 Flash SSE**, `thinking: disabled`):
+Measured on **Apple Silicon** with the default **DeepSeek V4.1 Flash** SSE endpoint (`thinking: disabled`):
 
-| Stage | Measured Range | Notes |
+| Stage | Typical Latency | Notes |
 |---|---:|---|
-| Voice endpoint → final ASR settle | `24 – 67 ms` | Streamed live while speaking |
-| Snapshot + SoM / ruler / reticle encode | `5 – 15 ms` | CoreGraphics + CoreText + JPEG |
-| AX + ANE Vision (prewarmed during speech) | **`0 ms` extra wait** | `~150–270 ms` on un-prewarmed continuations |
-| Model TTFT | `220 – 573 ms` | Fast structured continuations (`~272–515 ms` warm typical) |
-| Streamed JSON generation | `95 – 175 ms` | Compact null-free contract + brace-balance early-stop |
-| Model total | **`470 – 675 ms`** | TTFT + stream generation |
-| Safety gate + desktop execution | `69 – 260 ms` | Hotkey `~69ms`, click `~105–150ms`, scroll/type `~140–260ms` |
-| **End-to-end (speech end → action done)** | **`660 – 930 ms`** | **Sub-second real-time loop** |
+| Speech endpoint → final transcript | `24 – 67 ms` | Streamed while speaking |
+| Perception (Accessibility + OCR) | **`0 ms` extra wait** | Prewarmed during speech |
+| Model TTFT + streamed action plan | `470 – 675 ms` | Prewarmed connection, compact early-stop output |
+| Local safety gate + desktop actuation | `69 – 260 ms` | Click, hotkey, scroll, or IME-immune text input |
+| **End to end (speech end → action done)** | **`660 – 930 ms`** | Sub-second interactive loop |
 
-| Metric | Initial Baseline *(cold + dual frame + verbose schema)* | Current (`v0.9.x` architecture) | Gain |
-|---|---:|---:|---|
-| Model inference total | `~5,800 – 6,500 ms` | **`470 – 675 ms`** | **~10× faster** |
-| End-to-end turn latency | `~6,800+ ms` | **`660 – 930 ms`** | **~8× faster** |
-| Usable `#ID` on canvas / non-AX UI | `0 – 1` | **`20 – 65+`** | Zero-offset hits |
-| Fast dynamic motion tracking | Unsupported | **30 fps CoW + Lucas-Kanade + Epistemic Gate** | Multi-round verified |
+On canvas and custom-drawn interfaces with little or no Accessibility metadata, hybrid perception typically surfaces **20–65+ clickable targets** directly.
 
 ---
 
 ## Quick Start
 
-### 1. Download Prebuilt Release
+### Download
 
-Download the latest `.dmg` or `.zip` from [GitHub Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1):
+Grab the latest `.dmg` or `.zip` from [GitHub Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1):
 
 ```bash
-# CI builds are ad-hoc signed; clear the quarantine attribute before first launch
+# CI builds are ad-hoc signed; clear quarantine before first launch
 xattr -cr /Applications/SlimSkydive.app
 open /Applications/SlimSkydive.app --args --debug
 ```
 
-### 2. Build from Source
+### Build from Source
 
-Requires **macOS 14.0+** (Apple Silicon recommended; macOS 26+ enables native `SpeechAnalyzer` / `SpeechDetector`) and **Swift 6.0+**.
+Requires **macOS 14.0+** (Apple Silicon recommended; macOS 26+ enables native `SpeechAnalyzer`) and **Swift 6.0+**.
 
 ```bash
 git clone https://github.com/Mosi-AI/SlimSkydive.git
 cd SlimSkydive
 
-# Run all 101 architecture & FROZEN-A..X regression checks (~31s cold in release)
+# Run 101 headless architecture & invariant checks
 swift run -c release SlimSkydiveChecks
 
-# Build, icon-bundle, sign, and verify dist/SlimSkydive.app
+# Build, sign, and verify dist/SlimSkydive.app
 ./scripts/build-app.sh
 
-# Run headless lifecycle + Vision/SoM self-test
+# Run end-to-end lifecycle + perception self-test
 ./dist/SlimSkydive.app/Contents/MacOS/SlimSkydive --self-test
 ```
 
-> **Persistent TCC Permissions**: Create a self-signed code-signing certificate (e.g. `OpenSkydive Local Dev`) in Keychain Access and pass `SIGN_IDENTITY="OpenSkydive Local Dev" ./scripts/build-app.sh` so macOS preserves Screen Recording and Accessibility grants across rebuilds.
+To keep Screen Recording and Accessibility permissions across local rebuilds, sign with a self-signed certificate: `SIGN_IDENTITY="<cert name>" ./scripts/build-app.sh`.
 
-### 3. Configure a Model Provider
+### Choose a Model
 
-Save API keys in **Settings (`⌘,`)** (macOS Keychain), or provide them via environment variables / `~/.env`. Secrets are never written to logs or traces.
+Store API keys in **Settings (`⌘,`)** (macOS Keychain) or via environment variables / `~/.env`. Secrets are never written to logs or traces.
 
-| Provider | Suggested Model | Env Var (`~/.env`) | Default Endpoint / Notes |
+| Provider | Model | Auth | Notes |
 |---|---|---|---|
-| **DeepSeek (V4.1 Flash)** *(default)* | `deepseek-flash` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com` (`thinking: disabled` SSE) |
-| **Codex (persistent daemon)** | `gpt-6.1-terra` | None | Reuses local `codex app-server` session |
-| **OpenAI (Responses WS)** | `gpt-6.1-terra` | `OPENAI_API_KEY` | `https://api.openai.com/v1` (persistent WebSocket) |
-| **Anthropic Claude** | `claude-sonnet-4-5` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1` |
-| **Google Gemini** | `gemini-2.5-flash` | `GEMINI_API_KEY` | `https://generativelanguage.googleapis.com/v1beta` |
+| **DeepSeek** *(default)* | `deepseek-flash` | `DEEPSEEK_API_KEY` | Low-latency SSE (`thinking: disabled`) |
+| **Codex** | `gpt-6.1-terra` | Local daemon | Reuses persistent `codex app-server` |
+| **OpenAI** | `gpt-6.1-terra` | `OPENAI_API_KEY` | Persistent Responses WebSocket |
+| **Anthropic Claude** | `claude-sonnet-4-5` | `ANTHROPIC_API_KEY` | Standard Messages API |
+| **Google Gemini** | `gemini-2.5-flash` | `GEMINI_API_KEY` | Standard Gemini API |
 | **OpenAI-Compatible** | `openai/gpt-4.1` | `OPENAI_COMPATIBLE_API_KEY` | OpenRouter, Qwen, vLLM, etc. |
-| **Ollama (local)** | `qwen3-vl:8b` | None | `http://127.0.0.1:11434` (offline vision) |
+| **Ollama (local)** | `qwen3-vl:8b` | None | Offline local vision |
 
-### 4. Grant macOS Permissions
+### Permissions & Controls
 
-Enable **Screen Recording** and **Accessibility** in Settings (`⌘,`), plus **Microphone** and **Speech Recognition** for live voice sessions.
+Grant **Screen Recording** and **Accessibility** in Settings (`⌘,`), plus **Microphone** and **Speech Recognition** for voice sessions.
 
----
-
-## Controls & Safety
-
-- **Modes**: **Live Co-Pilot** (default — routine actions flow, passwords hard-refused, payments/deletions/sends/risky commands paused for confirmation), **Confirm Every Step** (target previewed before execution), and **Visual Guide Only** (draws annotations without injecting input).
-- **Default Steady Voice**: Non-full-duplex mode is enabled by default to eliminate wasted speculative calls; experimental full-duplex can be toggled explicitly in Settings.
-
-| Shortcut / Input | Action |
-|---|---|
-| `⌃⌥ Space` | Toggle floating control bar, or open text input in Capsule mode |
-| **Double-tap `Esc`** / `⌃⌥ .` | Highest-priority `0 ms` emergency stop & clear overlays |
-| Single `Esc` | Dismiss visual annotations or cancel a pending confirmation |
-| Say *"stop" / "wait" / "cancel"* (`停 / 别动 / 取消`) | Local `0 ms` stop (no cloud round-trip) |
-| Say *"confirm" / "allow" / "yes"* (`确认 / 允许 / 继续`) | Approve a paused sensitive-action guardrail |
-| **Move physical mouse `> 210pt`** | Instant manual takeover & abort current turn |
-| `⌘D` (when focused) | Open Trace & Latency Inspector (`~/.slimskydive/latest-debug-trace.md`, `0600`) |
+- **Modes**: **Live Co-Pilot** (routine actions run freely; passwords are refused; payments, deletions, sends, and risky commands pause for confirmation), **Confirm Every Step**, and **Visual Guide Only** (on-screen annotations without input injection).
+- **Shortcuts**: `⌃⌥ Space` toggles the HUD; double-tap `Esc` / `⌃⌥ .` or say *"stop / wait / cancel"* halts immediately; moving the mouse sharply hands control back; `⌘D` opens the trace inspector.
 
 ---
 
-## WebRTC Boundary & Roadmap
+## Repository Layout
 
-- **Why not wrap HTTP/2 VLMs in WebRTC?** Screen frames and mic PCM already live in the same macOS process memory; adding RTP encoding, jitter buffers, and transcoding in front of SSE image-text APIs only introduces `50–120 ms` of avoidable latency.
-- **When WebRTC belongs**: Strictly when connecting directly to end-to-end native audio-video models (e.g., OpenAI Realtime / GPT-Live), where Opus RTP/UDP and SCTP DataChannel bypass local ASR errors and TCP head-of-line blocking.
+```text
+SlimSkydive/
+├── Sources/SlimSkydiveCore/     # UI-free domain core (geometry, grounding, tracking, safety, state)
+├── Sources/SlimSkydive/         # macOS runtime (capture, perception, voice, router, actuation, HUD)
+├── Sources/SlimSkydiveChecks/   # 101 deterministic headless checks
+├── docs/RESEARCH.md             # Primary-source study of Skydive and open-source peers
+├── site/                        # Bilingual project site & unedited demo videos
+└── ARCHITECTURE.md              # Detailed technical reference
+```
 
-**Roadmap**
-- [ ] **Optional Native WebRTC Realtime Provider** — Direct audio track + DataChannel tool calling reusing `WorldStateCache` and Set-of-Mark.
-- [ ] **Local System 1 Reflex Policies** — Extend the on-device 30 fps observer pattern beyond tracking to pluggable low-latency control loops.
-- [ ] **Higher-Accuracy Mandarin Short-Utterance ASR** — Evaluate `DictationTranscriber(.shortForm)` and optional local/cloud Chinese ASR backends alongside offline Apple Speech.
-- [ ] **Opt-In Semantic Bridges** — Plug browser/Electron bridges (`.semanticBridge`) cleanly into the unified targeting abstraction.
+---
+
+## Roadmap
+
+- **Native WebRTC Realtime provider** — Connect directly to end-to-end audio/video models via RTP and DataChannel while reusing local grounding and actuation.
+- **Pluggable local policies** — Extend on-device continuous observation toward low-latency reflex control loops.
+- **Stronger short-utterance Mandarin ASR** — Evaluate short-form dictation and optional local or cloud speech backends alongside Apple Speech.
+- **Opt-in semantic bridges** — Integrate browser and Electron bridges into the shared targeting model.
 
 ---
 

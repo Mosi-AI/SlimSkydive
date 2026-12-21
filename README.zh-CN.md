@@ -4,65 +4,47 @@
 
 # SlimSkydive
 
-**不锁死私有模型与封闭视频栈的 macOS 原生实时桌面协作助手**
-
-Swift 6 严格并发 · System 1 / System 2 分层 · 模型无关 · 端侧确定性安全
+**开源、原生的 macOS 实时桌面协作助手——自由选择你信任的模型。**
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#快速开始)
-[![Swift](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138?style=flat-square)](#系统架构)
-[![官网](https://img.shields.io/badge/项目官网-在线演示视频-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/)
+[![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)](#系统架构)
+[![在线演示](https://img.shields.io/badge/在线演示-1080p%2060fps-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/#demos)
 [![Release](https://img.shields.io/badge/Release-v0.9.1-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1)
-[![Latency](https://img.shields.io/badge/端到端延迟-660--930ms-10B981?style=flat-square)](#性能实测)
-[![Checks](https://img.shields.io/badge/SlimSkydiveChecks-101%20Passed-059669?style=flat-square)](#2-从源码编译与验证)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 
 [English](README.md) · **简体中文**
 
-[官网与视频演示](https://mosi-ai.github.io/SlimSkydive/#demos) · [下载 Release](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1) · [对比 Skydive](#与-openai-skydive-的架构对比) · [架构文档](ARCHITECTURE.md) · [技术调研](docs/RESEARCH.md)
+[观看演示](https://mosi-ai.github.io/SlimSkydive/#demos) · [下载安装包](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1) · [架构思路](#架构思路与取舍) · [系统架构](#系统架构) · [实现参考](ARCHITECTURE.md) · [研究笔记](docs/RESEARCH.md)
 
 </div>
 
 ---
 
-OpenAI **Skydive** 证明了一件事：实时桌面助手的体验质变，来自**让系统始终准备好处理下一条信息**。但它的实现建立在专有模型（`GPT-6.1 Terra`）、原生音频 Token 与封闭 WebRTC 视频栈之上，外部开发者无法复刻、审计或自由替换模型。
+SlimSkydive 是一个用 Swift 6 打造的原生 macOS 桌面协作助手。打开会话后，它持续听你说话、观察你的主屏幕，以亚秒级的响应与你并肩操作电脑；当你随时开口改口或挪动鼠标时，它会立刻让出控制权。
 
-**SlimSkydive 走的是另一条路。** 它不是在回合制截图上打补丁，也不是盲目套壳 WebRTC，而是将**混合定位、30 fps 时序追踪、因果记忆与确定性安全门**全部下沉到纯原生 **Swift 6** 客户端——不依赖专有 GUI 模型，也能对接 DeepSeek、Codex、OpenAI、Claude、Gemini 或本地 Ollama，跑出 **660–930ms** 的亚秒级实时闭环。
-
-> **口径与边界说明**：下文对 OpenAI Skydive 的描述严格基于公开博客、GPT-6.1 Terra System Card 附录与本机静态线索（详见 [docs/RESEARCH.md](docs/RESEARCH.md)），不对闭源服务端内部耗时做无依据猜测。同时，云端 VLM 决策频率约 `0.5–1.5 Hz`，适合桌面协同、离散/回合制操作与「本地 30 fps 追踪 + 单次决策」场景；若无本地低延迟控制策略，**不适用于 60 fps 动作/跑酷等高频反射类游戏**。
-
----
-
-## 与 OpenAI Skydive 的架构对比
-
-| 核心维度 | OpenAI Skydive（公开资料 / 静态线索） | 局限与前提 | SlimSkydive 的架构级改进与弥补 |
-| --- | --- | --- | --- |
-| **定位范式**<br/>如何点得准 | 以连续 H.264 视频流为主、关键帧为辅，重度依赖专有模型（`GPT-6.1 Terra`）的端到端视觉定位。 | 通用 VLM 直接看压缩视频时，面对小字号、无标签图标、遮挡控件与自绘界面容易点偏。 | **三通道混合定位**：原生/Web/IDE 走 `AXUIElement`（WindowServer Z-Order 遮挡剔除 + 2D CSG 最大净空 `#ID` 句柄）；稀疏/画布界面并行调用 ANE `Vision` OCR；极小目标自动触发高清 ROI `zoom` 放大再点。 |
-| **时间与动态**<br/>高速变化怎么办 | 云端接收视频流理解动画与加载状态，受限于采样频率与网络往返 RTT。 | 毫秒级交叉交换、瞬闪结束的画面容易被云端漏掉，且模型没看清时倾向于盲猜。 | **System 1 / System 2 分层**：端侧 `ScreenCaptureKit` 维护 30 fps / 30s 零拷贝 CoW 环缓冲，运行 Lucas-Kanade 光流与双向校验追踪锁定终态，仅在停稳后唤醒云端一次；**`TemporalEpistemicGate`** 在置信度不足时硬拦截盲猜点击。 |
-| **记忆与因果**<br/>如何维持连续性 | 依赖闭源有状态云端 Transceiver 维护长会话视频上下文与压缩。 | 通用无状态 API 要么每轮失忆，要么堆砌历史截图拖爆 Token 与 TTFT，且无法确认动作是否生效。 | **模型无关的轻量因果记忆**：维护真实多轮 `messages[]`（仅 `N−1` 轮保留 `672×378` 轻量缩略图，更早自动剥图），读写工具分离并回传不可变动作回执与 `UIElementDelta` 前后差分。 |
-| **延迟与开放性**<br/>如何不锁单一厂商 | 重建推理栈、原生音频 Token 与 LiveKit WebRTC（`WARP` 握手优化），相对旧版 CUA 提速 17×–26×。 | 绑定单一闭源订阅与 macOS 26+ 管线；换用第三方或本地模型通常退回 5–15s/步。 | **关键路径前置并行**：语音期预热 AX、ANE Vision 与 TLS（说完 `0ms` 额外感知等待）；紧凑无 `null` 流式早停 + IME 免疫原生输入，在标准协议上实现 **`660–930ms` 端到端**，支持多云与本地模型热切换。 |
-| **安全与白盒性**<br/>出错如何兜底 | 云端双层实时审核、高危操作确认与物理输入抢占（策略不透明）。 | 黑盒护栏外部不可审计；多屏误触、合成事件自激与延迟回退难以定位。 | **端侧确定性护栏 + 全链路白盒**：密码框硬拒与高危必拦全在本地执行；`CGMainDisplayID` 主屏硬隔离；魔数签名区分物理/合成输入（双击 `Esc` `0ms` 急停）；内置 `⌘D` 分阶段 Trace 与 **101 项无 GUI 冻结回归检查**。 |
+OpenAI 的 Skydive 让人看到了实时桌面助手的真正潜力：让系统始终准备好处理下一条信息，而不是一问一答地轮流等待。它依靠专有模型、原生音频 Token 和封闭的 WebRTC 管线做到了这一点。SlimSkydive 选择把这份实时性做进一个开放的客户端里——感知、运动追踪、界面定位和安全护栏全部留在 Mac 本机，云端模型可以随时在 DeepSeek、Codex、OpenAI、Claude、Gemini 或本地 Ollama 之间切换。
 
 ---
 
 ## 界面预览
 
-> **观看完整 4 段未剪辑 1080p 60 fps 演示录屏**（三仙归洞 Lv 1 / Lv 2、Chrome 与 arXiv 论文、VS Code 实时编程）请前往 **[项目官网演示区](https://mosi-ai.github.io/SlimSkydive/#demos)**。
+完整的 4 段未剪辑 1080p 60 fps 实拍录屏（三仙归洞 Lv 1 与 Lv 2 连续追踪、Chrome 与 arXiv 论文阅读、VS Code 实时协作）发布在**[项目官网演示区](https://mosi-ai.github.io/SlimSkydive/#demos)**。
 
 <div align="center">
 
-**灵动胶囊（Dynamic Capsule）** — 实时语音会话自动收缩为 `436×40pt` 单行胶囊（执行期鼠标穿透）
+**灵动胶囊** — 语音协作期间自动收缩为可鼠标穿透的极简胶囊条
 
 <img src="docs/assets/dynamic-capsule.png" width="436" alt="SlimSkydive 灵动胶囊" />
 
 <br/><br/>
 
-**悬浮控制舱** — 默认稳态非全双工，实验性全双工支持手动切换，一键选择协作模式与观测开关
+**悬浮控制舱** — 默认稳态语音，可按需开启全双工实验开关与不同协作模式
 
 <img src="docs/assets/hud-panel.jpg" width="680" alt="SlimSkydive 悬浮控制舱" />
 
 <br/><br/>
 
-**全链路耗时与调试看板（`⌘D`）** — 分阶段瀑布耗时、SoM 实拍输入帧与流式模型原始返回监控
+**全链路耗时与调试看板（`⌘D`）** — 实时查看分阶段耗时、输入标注帧与模型流式输出
 
 <img src="docs/assets/debug-panel.jpg" width="760" alt="SlimSkydive 全链路调试看板" />
 
@@ -70,225 +52,228 @@ OpenAI **Skydive** 证明了一件事：实时桌面助手的体验质变，来�
 
 ---
 
-## 五个核心架构决策
+## 与 OpenAI Skydive 的对比
 
-项目不再罗列零散补丁，而是收敛为五条正交的系统不变量（完整实现细节见 [ARCHITECTURE.md](ARCHITECTURE.md)）：
+下表对 Skydive 的描述仅基于 OpenAI 公开资料、GPT-6.1 Terra System Card 附录及本机静态线索，考据细节见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
-1. **System 1 端侧观测 / System 2 云端推理**：连续动态全部在本地 30 fps 消化（`PrimaryScreenStream` + `TemporalObserver` + `TemporalEpistemicGate`），云端 VLM 只在关键事件停稳或用户发声时决策。
-2. **统一 `0..1000` 混合感知空间**：原生 AX 树、WindowServer Z-Order、ANE Vision OCR 与高清 ROI 放大图共享同一归一化坐标系，云端帧对齐 `28×28` ViT Patch（`1064×588` = `38×21` patch，节省约 33% 视觉 Token 且无补零浪费）。
-3. **无截图膨胀的因果多轮记忆**：以真实 `messages[]`（仅 `N−1` 保留缩略图）+ 读写分离回执 + `UIElementDelta` 差分传递状态变化，取代无状态 Prompt 补丁。
-4. **标准协议上的零等待关键路径**：感知与 TLS 预热藏进说话期，紧凑协议流式闭合即早停；在 HTTP/2 SSE 图文模型前刻意不套壳 WebRTC，避免多出 `50–120ms` 负优化延迟。
-5. **确定性控制权与单调冻结核心**：`SafetyPolicy`、`CGMainDisplayID` 主屏钳制与魔数输入仲裁保证人类始终拥有最高控制权；零 AppKit 依赖的 `SlimSkydiveCore` 由 **101 项只增不减的回归契约（`FROZEN-A ~ FROZEN-X`）** 守护。
+| | OpenAI Skydive | SlimSkydive |
+| --- | --- | --- |
+| **界面定位** | 连续压缩视频流配合专有定位模型。 | 融合遮挡感知的无障碍树几何、端侧 OCR 与局部放大，兼顾原生应用与画布界面。 |
+| **高速动态** | 在云端视频采样频率与网络往返范围内观察画面变化。 | 本机持续追踪运动变化，画面停稳后再交由模型决策；没看清时主动拦住盲点。 |
+| **记忆与因果** | 闭源有状态云端服务管理长会话视频上下文。 | 轻量的多轮对话记忆：只保留紧邻上一轮的缩略图，每步附带动作回执与 UI 前后变化。 |
+| **协议与速度** | 定制推理栈、原生音频 Token 与 LiveKit WebRTC。 | 基于标准 HTTP/2 流式接口，把感知与建连藏进说话期，端到端 660–930 ms，模型可热切换。 |
+| **安全与掌控** | 云端双层审核与物理输入抢占。 | 本机拒填密码、高危操作必拦确认、主屏隔离、系统级区分物理与合成输入，并开放全链路 Trace。 |
+
+---
+
+## 架构思路与取舍
+
+做桌面助手，真正决定体验上限的往往不在 Prompt 里，而在客户端怎么处理时间、不确定性和控制权。下面几条是 SlimSkydive 最核心的设计判断，也包括我们为此主动接受的边界。
+
+### 观察留在本地，推理只在关键时刻发生
+
+桌面画面以每秒 30 到 60 帧的速度变化，而云端视觉模型的决策频率大约在 0.5 到 1.5 Hz。把所有画面都推上云端，既耗费带宽和延迟，依然容易错过转瞬即逝的动作。SlimSkydive 把这件事拆成两层：连续采集、变化过滤和运动追踪全部留在 Mac 本机完成，云端模型只在你开口下指令、或者动态画面停稳时被唤醒一次。这么做的取舍很明确——它擅长日常桌面协作、回合制操作和“本地盯全程、最后做一次判断”的任务，而不是 60 fps 的高频反射动作游戏。
+
+### 没看清的时候，不让模型猜
+
+多模态模型很少主动承认自己跟丢了。一旦动画糊帧、遮挡或者掉帧，它依然会自信地给出一个看起来挺合理的点击位置。SlimSkydive 把“是否真的看清了过程”和“打算点哪里”分成两个独立判断：如果端侧发现观测连续性不够，就会在执行前拦住这次点击，宁可重新观察，也不盲目出手。这会减少一些侥幸命中的次数，但换来的是真正可靠、可解释的行为。
+
+### 结构化定位优先，再用视觉兜底和纠偏
+
+纯靠像素坐标容易在 Retina 缩放、重叠窗口和小字号上漂移；只靠无障碍树，一遇到画布、游戏或自绘界面就寸步难行。SlimSkydive 把两套能力收拢到同一个目标模型里：无障碍元素结合真实的 WindowServer 窗口遮挡算出最大可点区域，控件稀疏的区域并行调用端侧神经引擎做 OCR，太小的目标则先放大看清再点击。与此同时，下一帧截图会标出上一拍点击的真实落点——就算面对纯图标或画布界面，模型也能一眼看出有没有偏，下一拍自己修回来。
+
+### 让记忆既连贯，又足够轻
+
+单帧无状态调用很容易失忆，在同一个失效按钮上反复打转；反过来，把每一轮完整截图全塞进上下文，不仅会拖慢首字响应，还会让模型混淆“现在”是哪一帧。SlimSkydive 保留真正的多轮会话，但只把紧邻上一轮的画面压缩留作参照，更早的图片自动剥离；同时把“只读观察”（比如放大、查看）和“改变界面”的动作区分开，每次操作后回传明确的动作回执和结构化 UI 差分，让系统清楚地知道刚才那一步到底有没有生效。
+
+### 把关键路径做并行，而不是盲目套 WebRTC
+
+提到“实时助手”，很多人第一反应是上 WebRTC。但如果后端本身是 HTTP/2 图文流式接口，而画面与麦克风音频本来就在同一个本机进程里，硬包一层 RTP 编解码、抖动缓冲和服务端抽帧，只会白白多出一截延迟。SlimSkydive 选择直接压缩眼前的关键路径：趁你还在说话时就提前完成屏幕感知和连接预热，流式输出紧凑计划，说完即可落手。WebRTC 更适合等对接端到端原生音视频模型时再引入——只有那时，UDP 和 Opus 才能真正消掉本地转写跳数和 TCP 队头阻塞。
+
+### 让用户的控制权永远排在第一
+
+只要系统是异步的，就一定会遇到“画面变了但旧计划还在飞”的问题。SlimSkydive 给每一次观测、规划和执行都打上单调递增的代际标记，一旦屏幕变化或用户改口，过期计划在真正碰桌面之前就会被取消。同时，程序发出的合成事件在系统层带着独立标识，绝不会把自己误判成用户操作。密码输入在本地直接拒绝，敏感操作会暂停等待确认，开口喊停、双击 `Esc` 或大幅移动鼠标都能在本地瞬间接管，不需要等云端往返。偶尔因此丢掉一轮快算完的推理，是值得的。
+
+### 用屏幕上下文帮语音消歧
+
+端侧语音识别的优势是隐私和速度，弱点是容易把专业词和短口令听成同音字。SlimSkydive 会把当前屏幕上的可见文字和识别出的候选发音一并交给意图解析，借界面语境消解歧义。语音交互默认采用稳态轮次，避免话说到一半就抢跑发请求；全双工则作为实验开关留给想尝鲜的人。在跨语种的孤立短指令上，本地识别目前确实不如原生音频模型准确，这也是路线图里重点要补的能力。底层与界面无关的几何计算、遮挡求解、追踪、安全规则和状态机都收拢在独立的纯领域模块里，由确定的无界面测试守住，方便长期演进。
 
 ---
 
 ## 系统架构
 
-### 高层架构总览（High-Level）
+### 高层总览
 
 ```mermaid
 flowchart LR
-    User["用户 (语音 / 键鼠 / 双击 Esc)"]
-    Screen["Mac 主屏 (CGMainDisplayID)"]
-    Perceive["System 1: 混合感知与 30fps 光流"]
-    Agent["System 2: 因果记忆与任意 VLM"]
-    Safety["确定性安全与认知门控"]
-    Act["原生执行与 HUD 反馈"]
+    User["用户（语音 / 键鼠 / 急停）"]
+    Screen["Mac 主屏"]
+    S1["端侧感知与追踪"]
+    S2["多轮规划（任意 VLM）"]
+    Gate["安全、置信度与代际门控"]
+    Act["原生执行与视觉反馈"]
 
-    User -->|"自然语音指令"| Agent
-    User -->|"0ms 急停 / 打断 / 接管"| Safety
-    Screen -->|"30fps 画面 + AX 树"| Perceive
-    Perceive -->|"SoM 帧 / #ID / 终态轨迹"| Agent
-    Agent -->|"动作计划"| Safety
-    Safety -->|"放行"| Act
+    User -->|"自然意图"| S2
+    User -->|"0 ms 急停 / 接管"| Gate
+    Screen -->|"画面帧 + 语义树"| S1
+    S1 -->|"对齐目标 / 停稳事件"| S2
+    S2 -->|"动作计划"| Gate
+    Gate -->|"放行"| Act
     Act -->|"键鼠 / 滚轮"| Screen
-    Act -->|"状态 / 引导标注"| User
+    Act -->|"状态 / 标注"| User
 ```
 
-### 详细模块数据流与控制闭环（Detailed）
+### 控制闭环
 
 ```mermaid
 flowchart TB
-    subgraph Input["1. 输入与实时采集"]
-        Mic["AVAudioEngine 持续拾音"] --> Voice["VoiceStream (SpeechAnalyzer / 实词打断 / EntityGrounder)"]
-        Display["Mac 主屏 (CGMainDisplayID)"] --> SCK["PrimaryScreenStream (30fps / 32x18 差分 / 30s CoW 环缓冲)"]
-        Phys["物理键鼠 / 双击 Esc"] --> Arbiter["InputArbiter (过滤合成魔数事件)"]
+    subgraph Input["1. 输入与隔离"]
+        Mic["麦克风"] --> Voice["流式 ASR 与屏幕语境消歧"]
+        Display["Mac 主屏"] --> Capture["屏流采集与变化门控"]
+        Phys["物理键鼠 / 急停"] --> Arbiter["物理与合成输入仲裁"]
     end
 
-    subgraph Perception["2. 混合感知与时序引擎 (System 1)"]
-        AX["AXInspector (Z-Order 遮挡剔除 / 2D CSG)"]
-        Vision["VisionPerception (ANE ROI / .sparseInterior OCR)"]
-        Cache["WorldStateCache + ClickChannel (版本化 #ID 句柄)"]
-        SoM["SoMAnnotator (1064x588 / #ID / 刻度尺 / 准星)"]
-        Temporal["TemporalObserver (2x2 Lucas-Kanade 光流 / 双尺度追踪)"]
+    subgraph S1["2. 感知与运动（端侧）"]
+        AX["无障碍树与 Z-Order 遮挡"]
+        OCR["端侧 OCR 与布局识别"]
+        Targets["版本化目标库"]
+        Overlay["标注帧与落点回显"]
+        Motion["运动与连续性追踪"]
     end
 
-    subgraph Brain["3. 编排、记忆与推理 (System 2)"]
-        Session["SessionController (messages[] / UIElementDelta / AUTO_REARM)"]
-        SM["TurnStateMachine (死动作 / LOOP_GUARD / 周期复位)"]
-        Router["ModelRouter (DeepSeek SSE / Codex / OpenAI WS / Claude / Gemini / Ollama)"]
+    subgraph S2["3. 规划与记忆（云端或本地模型）"]
+        Session["多轮会话、UI 差分与防循环"]
+        Router["流式模型路由"]
     end
 
-    subgraph Exec["4. 安全门控与桌面执行"]
-        Policy["SafetyPolicy (常规放行 / 密码硬拒 / 高危必拦)"]
-        Epistemic["TemporalEpistemicGate (盲点误点硬拦截)"]
-        Gate["ActionGate (原子执行与抢占门控)"]
-        Actuator["DesktopActuator (CGEvent / IME 免疫输入 / 手势滚轮)"]
-        HUD["灵动胶囊 HUD + CanopyOverlay (执行期穿透)"]
-        Debug["DebugPanelView (Cmd+D 全链路 Trace)"]
+    subgraph Exec["4. 门控与执行"]
+        Policy["端侧安全策略"]
+        Epistemic["置信度门控"]
+        Fence["代际执行门控"]
+        Actuator["输入法免疫原生执行"]
+        HUD["胶囊 HUD 与穿透引导层"]
     end
 
     Display --> AX
-    SCK --> Vision
-    SCK --> Temporal
-    AX --> Cache
-    Vision --> Cache
-    Cache --> SoM
-    SoM -->|"当前帧 + 控件表"| Session
-    Temporal -->|"因果水位线 / 终态轨迹"| Session
-    Voice -->|"ASR 文本 / 跨模态纠偏"| Session
-    Session <--> SM
-    Session <-->|"1064x588 单帧 + N-1 缩略图 / 流式 SSE"| Router
+    Capture --> OCR
+    Capture --> Motion
+    AX --> Targets
+    OCR --> Targets
+    Targets --> Overlay
+    Overlay -->|"画面 + 目标"| Session
+    Motion -->|"停稳态"| Session
+    Voice -->|"转写 + 候选发音"| Session
+    Session <-->|"轻量上下文 / 流式计划"| Router
     Session --> Policy
     Session --> Epistemic
-    Temporal --> Epistemic
-    Policy --> Gate
-    Epistemic --> Gate
-    Voice -->|"阶段1 Freeze / 急停词"| Gate
-    Arbiter -->|"0ms 急停 / 接管让权"| Gate
-    Gate --> Actuator
-    Gate --> HUD
-    Actuator -->|"驱动主屏动作"| Display
-    Session --> Debug
+    Motion --> Epistemic
+    Policy --> Fence
+    Epistemic --> Fence
+    Voice -->|"本地急停 / 打断"| Fence
+    Arbiter -->|"瞬时接管"| Fence
+    Fence --> Actuator
+    Fence --> HUD
+    Actuator -->|"驱动主屏"| Display
 ```
 
-### 仓库目录结构
-
-```text
-SlimSkydive/
-├── .github/workflows/             # macOS arm64 Release CI 与 GitHub Pages 部署
-├── Package.swift                  # Swift 6.0 包定义 (SlimSkydiveCore / SlimSkydive / SlimSkydiveChecks)
-├── ARCHITECTURE.md                # 系统架构与实时控制链路详述
-├── Resources/Info.plist           # 应用包配置与 macOS TCC 权限说明
-├── Sources/
-│   ├── SlimSkydiveCore/           # 零 AppKit 核心域：几何、2D CSG、ClickChannel、时序追踪、安全策略与状态机
-│   ├── SlimSkydive/               # macOS 原生宿主：采集、缓存、AX/Vision、光流观测、语音、路由、执行、HUD 与调试
-│   └── SlimSkydiveChecks/         # 101 项无 GUI 确定性回归检查（FROZEN-A ~ FROZEN-X）
-├── docs/
-│   ├── RESEARCH.md                # OpenAI Skydive 一手考证与开源同类项目横评
-│   └── assets/                    # 应用图标 (logo.png) 与界面预览截图
-├── site/                          # 极简双语项目官网与 1080p 60 fps 实拍视频
-└── scripts/                       # build-app.sh 编译签名打包 & icon.swift 矢量图标生成
-```
+具体参数、协议格式与各模块职责详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ---
 
-## 性能实测
+## 性能表现
 
-测试环境：**Apple Silicon Mac**（主屏 `1920×1080`，本地采集 `1344×756`，云端编码 `1064×588`，默认 **DeepSeek V4.1 Flash SSE**、`thinking: disabled`）：
+在 **Apple Silicon Mac** 上搭配默认 **DeepSeek V4.1 Flash** SSE 接口（`thinking: disabled`）的典型实测表现：
 
-| 链路阶段 | 实测耗时 | 说明 |
+| 阶段 | 典型耗时 | 说明 |
 |---|---:|---|
-| 语音静音端点 → 最终 ASR 收敛 | `24 – 67 ms` | 说话期间实时流式转写 |
-| 快照 + SoM / 刻度尺 / 准星编码 | `5 – 15 ms` | CoreGraphics + CoreText + JPEG |
-| AX + ANE Vision（语音期预热） | **`0 ms` 额外等待** | 未预热续步约 `150 – 270 ms` |
-| 模型首字延迟（TTFT） | `220 – 573 ms` | 快速结构化续步实测（常规热连接 `~272–515 ms`） |
-| 流式 JSON 生成 | `95 – 175 ms` | 紧凑无 `null` 协议 + 括号平衡早停 |
-| 模型推理总计 | **`470 – 675 ms`** | TTFT + 流式生成 |
-| 安全门控 + 桌面动作执行 | `69 – 260 ms` | 按键 `~69ms`、点击 `~105–150ms`、滚动/输入 `~140–260ms` |
-| **端到端（说完话 → 动作完成）** | **`660 – 930 ms`** | **稳定进入亚秒级实时闭环** |
+| 语音停顿 → 最终转写收敛 | `24 – 67 ms` | 说话期间同步流式转写 |
+| 屏幕感知（无障碍树 + OCR） | **`0 ms` 额外等待** | 与说话过程并行预热 |
+| 模型首字延迟与流式规划 | `470 – 675 ms` | 预热长连接，紧凑输出早停 |
+| 本地安全门控与桌面执行 | `69 – 260 ms` | 点击、快捷键、滚动及输入法免疫文本输入 |
+| **端到端（说完话 → 动作完成）** | **`660 – 930 ms`** | 亚秒级交互闭环 |
 
-| 指标 | 初版基线（冷进程 + 双图 + 冗余 Schema） | 当前架构（`v0.9.x`） | 提升 |
-|---|---:|---:|---|
-| 模型推理总耗时 | `~5,800 – 6,500 ms` | **`470 – 675 ms`** | **~10× 更快** |
-| 端到端单轮耗时 | `~6,800+ ms` | **`660 – 930 ms`** | **~8× 更快** |
-| 自绘/无 AX 窗口可用 `#ID` | `0 – 1` | **`20 – 65+`** | 零偏移命中 |
-| 高速动态追踪与防误点 | 不支持 | **30 fps CoW + 光流 + 认知门禁** | 多局闭环通过 |
+在几乎没有无障碍语义信息的画布或自绘界面上，混合感知通常能直接提取出 **20–65 个以上**可点击目标。
 
 ---
 
 ## 快速开始
 
-### 1. 直接下载预编译安装包
+### 直接下载
 
-前往 [GitHub Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1) 下载 `.dmg` 或 `.zip`：
+前往 [GitHub Releases](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1) 获取最新的 `.dmg` 或 `.zip` 安装包：
 
 ```bash
-# CI 包为开源 Ad-hoc 签名，首次启动前清除隔离属性即可
+# CI 构建采用 Ad-hoc 签名，首次启动前清除隔离属性即可
 xattr -cr /Applications/SlimSkydive.app
 open /Applications/SlimSkydive.app --args --debug
 ```
 
-### 2. 从源码编译与验证
+### 从源码编译
 
-环境要求：**macOS 14.0+**（Apple Silicon 推荐；macOS 26+ 自动启用原生 `SpeechAnalyzer` / `SpeechDetector`）与 **Swift 6.0+**。
+需要 **macOS 14.0+**（推荐 Apple Silicon；macOS 26+ 支持原生 `SpeechAnalyzer`）以及 **Swift 6.0+**。
 
 ```bash
 git clone https://github.com/Mosi-AI/SlimSkydive.git
 cd SlimSkydive
 
-# 运行全部 101 项架构与 FROZEN-A..X 回归检查（release 模式冷编约 31s）
+# 运行 101 项无界面架构与不变量检查
 swift run -c release SlimSkydiveChecks
 
-# 编译、打包图标、签名并校验 dist/SlimSkydive.app
+# 编译、签名并校验 dist/SlimSkydive.app
 ./scripts/build-app.sh
 
-# 运行端到端生命周期 + Vision/SoM 自检
+# 运行生命周期与感知自检
 ./dist/SlimSkydive.app/Contents/MacOS/SlimSkydive --self-test
 ```
 
-> **本地高频调试提示**：在「钥匙串访问」创建自签名代码签名证书（如 `OpenSkydive Local Dev`），之后使用 `SIGN_IDENTITY="OpenSkydive Local Dev" ./scripts/build-app.sh`，重打包可持久保留屏幕录制与辅助功能 TCC 授权。
+本地频繁重编时，可通过 `SIGN_IDENTITY="<证书名>" ./scripts/build-app.sh` 指定自签名证书，保留屏幕录制与辅助功能授权。
 
-### 3. 配置模型供应商
+### 配置模型
 
-在应用设置（`⌘,`）保存至系统钥匙串（推荐），或通过环境变量 / `~/.env` 自动加载（日志与转储绝不泄露密钥）：
+在**设置（`⌘,`）**中填入 API Key（加密保存于 macOS 钥匙串），或通过环境变量 / `~/.env` 提供；密钥不会写入任何日志或 Trace。
 
-| 供应商 | 推荐模型 | 环境变量 (`~/.env`) | 默认端点 / 说明 |
+| 供应商 | 模型 | 鉴权 | 说明 |
 |---|---|---|---|
-| **DeepSeek (V4.1 Flash)** *(默认)* | `deepseek-flash` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com`（`thinking: disabled` SSE） |
-| **Codex 账户（持久会话）** | `gpt-6.1-terra` | 无需 Key | 复用本机 `codex app-server` |
-| **OpenAI API (Responses WS)** | `gpt-6.1-terra` | `OPENAI_API_KEY` | `https://api.openai.com/v1`（持久 WebSocket） |
-| **Anthropic Claude** | `claude-sonnet-4-5` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1` |
-| **Google Gemini** | `gemini-2.5-flash` | `GEMINI_API_KEY` | `https://generativelanguage.googleapis.com/v1beta` |
+| **DeepSeek** *（默认）* | `deepseek-flash` | `DEEPSEEK_API_KEY` | 低延迟 SSE（`thinking: disabled`） |
+| **Codex** | `gpt-6.1-terra` | 本地守护进程 | 复用持久 `codex app-server` |
+| **OpenAI** | `gpt-6.1-terra` | `OPENAI_API_KEY` | 持久 Responses WebSocket |
+| **Anthropic Claude** | `claude-sonnet-4-5` | `ANTHROPIC_API_KEY` | 标准 Messages API |
+| **Google Gemini** | `gemini-2.5-flash` | `GEMINI_API_KEY` | 标准 Gemini API |
 | **OpenAI 兼容接口** | `openai/gpt-4.1` | `OPENAI_COMPATIBLE_API_KEY` | OpenRouter / Qwen / vLLM 等 |
-| **Ollama 本地模型** | `qwen3-vl:8b` | 无需 Key | `http://127.0.0.1:11434`（离线本地视觉） |
+| **Ollama（本地）** | `qwen3-vl:8b` | 无需 Key | 离线本地视觉推理 |
 
-### 4. 首次运行权限
+### 权限与常用控制
 
-打开设置页（`⌘,`）授予：**屏幕录制**、**辅助功能**，以及实时语音协作所需的 **麦克风** 与 **语音识别** 权限。
+首次运行请在设置（`⌘,`）授予**屏幕录制**与**辅助功能**权限；如需语音协作，同时开启**麦克风**与**语音识别**。
 
----
-
-## 交互模式与安全护栏
-
-- **三种协作模式**：**实时协作**（默认，常规自动执行、密码框硬拒、支付/删除/外发/高危命令琥珀框必拦）、**逐次确认**（每步高亮预览等待确认）、**仅视觉引导**（仅通过 `CanopyOverlay` 画框/箭头不注入键鼠）。
-- **默认稳态语音**：默认运行非全双工模式消除无效投机请求与断句串扰；实验性全双工支持在设置中手动切换。
-
-| 快捷键 / 语音 | 功能说明 |
-|---|---|
-| `⌃⌥ Space` | 唤出/隐藏悬浮舱，或在胶囊态下展开文字输入框 |
-| **连按两次 `Esc`** / `⌃⌥ .` | 最高优先级 `0ms` 全局急停并清空屏幕标注 |
-| 单按 `Esc` | 清除引导标注，或取消当前待确认的高危动作 |
-| 语音 **“停 / 别动 / 取消 / Stop”** | 本地 `0ms` 急停（不经过云端往返） |
-| 语音 **“确认 / 允许 / 继续 / Yes”** | 放行高危拦截步骤 |
-| **大幅移动物理鼠标（`>210pt`）** | 物理接管并立即中止当前自动化轮次 |
-| `⌘D`（激活窗口时）或点击 `🐞` | 打开实时全链路调试面板（`~/.slimskydive/latest-debug-trace.md`，`0600`） |
+- **协作模式**：**实时协作**（常规操作直接执行，密码框自动拒绝，支付/删除/外发与高危命令暂停等待确认）、**逐次确认**，以及**仅视觉引导**（只在屏幕上画提示，不注入任何键鼠输入）。
+- **快捷键**：`⌃⌥ Space` 唤出或隐藏控制舱；连按两次 `Esc` / `⌃⌥ .` 或直接说 *“停 / 别动 / 取消”* 可立即终止；大幅移动鼠标可随时接管；`⌘D` 打开调试看板。
 
 ---
 
-## WebRTC 边界与演进路线
+## 仓库结构
 
-- **何时不该上 WebRTC**：对 `deepseek-flash` / Claude / Qwen-VL 这类 HTTP/2 SSE 图文模型，本地采帧与音频本就在同一进程内存；强行套壳 WebRTC（编解码 + Jitter Buffer + 抽帧网关）只会引入 `50–120 ms` 负优化延迟。
-- **何时值得引入 WebRTC**：当后端原生暴露实时音视频流与服务端语义 VAD（如 OpenAI Realtime / GPT-Live）时，Opus RTP/UDP + SCTP DataChannel 可直接消灭本地 ASR 同音损耗与弱网队头阻塞。
+```text
+SlimSkydive/
+├── Sources/SlimSkydiveCore/     # 零 UI 领域核心（几何、定位、追踪、安全与状态）
+├── Sources/SlimSkydive/         # macOS 运行时（采集、感知、语音、路由、执行与 HUD）
+├── Sources/SlimSkydiveChecks/   # 101 项确定的无界面检查
+├── docs/RESEARCH.md             # Skydive 与同类开源项目的一手研究笔记
+├── site/                        # 双语项目官网与未剪辑演示视频
+└── ARCHITECTURE.md              # 详细技术实现参考
+```
 
-**Roadmap**
-- [ ] **可选原生 WebRTC Realtime Provider**：接入音频轨 + DataChannel 工具通道，复用现有 Set-of-Mark 与 `WorldStateCache` 底座。
-- [ ] **可扩展的本地 System 1 反射策略**：将端侧 30 fps 实时观测进一步扩展为可插拔的低延迟本地控制环。
-- [ ] **中文短指令 ASR 增强**：评估 `DictationTranscriber(.shortForm)` 与可选本地/云端中文 ASR 后端。
-- [ ] **可选跨应用语义桥**：在统一定位抽象下按需接入 `.semanticBridge`（如 Chromium/Electron CDP）。
+---
+
+## 后续方向
+
+- **原生 WebRTC Realtime 接入**：面向端到端原生音视频模型开放 RTP 与 DataChannel 通道，复用现有的定位和执行底座。
+- **可扩展的本地控制策略**：把端侧连续观测进一步延伸到更低延迟的本地反射控制环。
+- **更准的中文短口令识别**：评估短句听写与可选的本地/云端中文语音后端。
+- **可选跨应用语义桥**：在统一目标模型下按需接入浏览器与 Electron 的语义通道。
 
 ---
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+基于 [MIT License](LICENSE) 开源。
