@@ -35,6 +35,7 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 
 ## Contents
 
+- [Preview](#preview)
 - [Capabilities](#capabilities)
 - [Architecture](#architecture)
 - [Key Engineering Highlights](#key-engineering-highlights)
@@ -43,6 +44,30 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 - [Usage & Safety Controls](#usage--safety-controls)
 - [WebRTC Boundary & Roadmap](#webrtc-boundary--roadmap)
 - [License](#license)
+
+---
+
+## Preview
+
+<div align="center">
+
+**Dynamic Capsule** — collapses to a `436×40pt` click-through pill during live voice sessions
+
+<img src="docs/assets/dynamic-capsule.png" width="436" alt="PlumePilot Dynamic Capsule" />
+
+<br/><br/>
+
+**Floating Control Bar** — steady non-full-duplex default, opt-in experimental duplex toggle, and live mode selector
+
+<img src="docs/assets/hud-panel.jpg" width="680" alt="PlumePilot Floating Control Bar" />
+
+<br/><br/>
+
+**Real-Time Trace & Latency Inspector (`⌘D`)** — per-stage waterfall, prompt/frame preview, and raw SSE output
+
+<img src="docs/assets/debug-panel.jpg" width="760" alt="PlumePilot Trace and Latency Inspector" />
+
+</div>
 
 ---
 
@@ -154,7 +179,7 @@ flowchart TB
 │   ├── PlumePilot/                # Native macOS host: ScreenStream, WorldStateCache, AX/Vision, TemporalObserver, SoM, Voice, ModelRouter, Actuator, HUD, Debug
 │   └── PlumeChecks/               # 101 headless regression & FROZEN-A..X contract checks
 ├── docs/
-│   ├── assets/logo.png            # Vector-rendered app mark (from scripts/icon.swift)
+│   ├── assets/                    # logo.png & UI preview screenshots
 │   └── RESEARCH.md                # Comparative desktop-agent research notes
 └── scripts/                       # build-app.sh (release build/sign/pack) & icon.swift
 ```

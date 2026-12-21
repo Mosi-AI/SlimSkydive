@@ -35,6 +35,7 @@
 
 ## 目录
 
+- [界面预览](#界面预览)
 - [核心能力](#核心能力)
 - [系统架构](#系统架构)
 - [核心工程亮点](#核心工程亮点)
@@ -43,6 +44,30 @@
 - [交互模式与安全护栏](#交互模式与安全护栏)
 - [WebRTC 边界与演进路线](#webrtc-边界与演进路线)
 - [开源协议](#开源协议)
+
+---
+
+## 界面预览
+
+<div align="center">
+
+**灵动胶囊（Dynamic Capsule）** — 实时语音会话自动收缩为 `436×40pt` 单行胶囊（执行期鼠标穿透）
+
+<img src="docs/assets/dynamic-capsule.png" width="436" alt="PlumePilot 灵动胶囊" />
+
+<br/><br/>
+
+**悬浮控制舱** — 默认稳态非全双工，实验性全双工支持手动切换，一键选择协作模式与观测开关
+
+<img src="docs/assets/hud-panel.jpg" width="680" alt="PlumePilot 悬浮控制舱" />
+
+<br/><br/>
+
+**全链路耗时与调试看板（`⌘D`）** — 分阶段瀑布耗时、SoM 实拍输入帧与流式模型原始返回监控
+
+<img src="docs/assets/debug-panel.jpg" width="760" alt="PlumePilot 全链路调试看板" />
+
+</div>
 
 ---
 
@@ -154,7 +179,7 @@ flowchart TB
 │   ├── PlumePilot/                # macOS 原生宿主：采集、缓存、AX/Vision、TemporalObserver、SoM、语音、路由、执行、HUD、调试
 │   └── PlumeChecks/               # 101 项无 GUI 确定性回归检查（FROZEN-A ~ FROZEN-X）
 ├── docs/
-│   ├── assets/logo.png            # 由 scripts/icon.swift 生成的应用图标
+│   ├── assets/                    # 应用图标 (logo.png) 与界面预览截图
 │   └── RESEARCH.md                # OpenAI Skydive 机制考证与同类开源工作对比
 └── scripts/                       # build-app.sh 编译签名打包 & icon.swift 矢量图标生成
 ```
