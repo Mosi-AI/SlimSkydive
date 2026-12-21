@@ -48,6 +48,29 @@
 
 ### 2.1 全链路数据流与控制闭环
 
+#### 高层架构总览（High-Level）
+
+```mermaid
+flowchart LR
+    User["用户 (语音 / 键鼠 / 双击 Esc)"]
+    Screen["Mac 主屏 (CGMainDisplayID)"]
+    Perceive["混合感知与时序追踪"]
+    Agent["多轮记忆与模型推理"]
+    Safety["安全与认知门控"]
+    Act["桌面执行与 HUD 反馈"]
+
+    User -->|"自然语音指令"| Agent
+    User -->|"0ms 急停 / 打断 / 接管"| Safety
+    Screen -->|"30fps 画面 + AX 树"| Perceive
+    Perceive -->|"SoM 帧 / 控件 / 轨迹"| Agent
+    Agent -->|"动作计划"| Safety
+    Safety -->|"放行"| Act
+    Act -->|"键鼠 / 滚轮"| Screen
+    Act -->|"状态 / 引导标注"| User
+```
+
+#### 详细模块数据流与控制闭环（Detailed）
+
 ```mermaid
 flowchart TB
     subgraph Input["1. 输入与实时采集"]
