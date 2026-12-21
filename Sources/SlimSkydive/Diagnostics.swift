@@ -1,5 +1,5 @@
 import OSLog
-import PlumeCore
+import SlimSkydiveCore
 
 /// Privacy-safe structured telemetry. Logs only fixed stage codes—never screen pixels, transcripts, labels, or keys.
 enum Stage: String, Sendable {
@@ -12,7 +12,7 @@ enum Stage: String, Sendable {
     case stepExecuted, windowRelocatedToPrimary, guardrailTriggered, guardrailApproved, guardrailCancelled
     case physicalTakeover, doubleEscEmergencyStop
 
-    private static let logger = Logger(subsystem: "dev.plumepilot.mac", category: "Session")
+    private static let logger = Logger(subsystem: "dev.slimskydive.mac", category: "Session")
 
     static func record(_ event: Stage) {
         logger.notice("stage=\(event.rawValue, privacy: .public)")

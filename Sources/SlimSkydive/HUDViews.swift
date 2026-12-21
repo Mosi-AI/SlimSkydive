@@ -1,4 +1,4 @@
-import PlumeCore
+import SlimSkydiveCore
 import SwiftUI
 
 private let accentTeal = Color(red: 0.16, green: 0.85, blue: 0.74)
@@ -197,7 +197,7 @@ struct HUDPanelView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "paperplane.fill")
                         .foregroundStyle(accentTeal)
-                    Text("PlumePilot")
+                    Text("SlimSkydive")
                         .font(.headline)
                     Text("主屏 · \(session.modelName)")
                         .font(.caption)

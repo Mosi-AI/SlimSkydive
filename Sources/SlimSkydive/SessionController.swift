@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 struct PendingGuardrail: Sendable {
     let traceID: UUID?
@@ -32,7 +32,7 @@ private enum UtteranceArbitrationMode {
 
 /// Thin `@MainActor` Session & Subsystem Bridge (`v0.8`):
 /// - Delegates turn lifecycle, generation fencing, FIFO follow-up queueing, and anti-oscillation loop breaking
-///   to the pure value-type `TurnStateMachine` & `GoalLedger` (`PlumeCore`).
+///   to the pure value-type `TurnStateMachine` & `GoalLedger` (`SlimSkydiveCore`).
 /// - Delegates speculative preflight & intra-utterance co-speech clause pipelining to `DuplexVoiceCoordinator`.
 /// - Enforces intra-batch `WindowTopologyFingerprint` modal/window mutation fencing and spatial `SafetyPolicy`.
 @MainActor
@@ -331,10 +331,10 @@ final class SessionController: ObservableObject {
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedModel = trimmedModel.isEmpty ? p.suggestedModel : trimmedModel
         guard PlannerRequest.isValidModelName(resolvedModel) else {
-            throw PlumeError("模型名称格式不正确。")
+            throw SlimSkydiveError("模型名称格式不正确。")
         }
         guard maxTurns >= 0 else {
-            throw PlumeError("每条指令最大步数必须为非负整数。")
+            throw SlimSkydiveError("每条指令最大步数必须为非负整数。")
         }
 
         stopSession(reason: "设置已更新。")
@@ -1587,7 +1587,7 @@ final class SessionController: ObservableObject {
     ) async throws {
         guard maxTurnsPerInstruction == 0 || stateMachine.ledger.turnsUsed < maxTurnsPerInstruction else {
             adoptedSpeculative?.task.cancel()
-            throw PlumeError("已达到单次指令连续执行上限（\(maxTurnsPerInstruction) 步）。可继续说话补充，或在设置中调高上限。")
+            throw SlimSkydiveError("已达到单次指令连续执行上限（\(maxTurnsPerInstruction) 步）。可继续说话补充，或在设置中调高上限。")
         }
 
         let ticket = gate.issue()
@@ -2137,7 +2137,7 @@ final class SessionController: ObservableObject {
                 if parsed.steps.first == streamedStepCandidateBox.load() {
                     do {
                         pipelinedFirstOutcome = try await stepTask.value
-                    } catch let stepErr as PlumeError where stateMachine.ledger.consecutiveStepFailures < 1 {
+                    } catch let stepErr as SlimSkydiveError where stateMachine.ledger.consecutiveStepFailures < 1 {
                         try ensureTurnAlive(ticket: ticket, generation: generation)
                         stateMachine.ledger.consecutiveStepFailures += 1
                         let failedSummary = parsed.steps.first?.summary ?? "首步"
@@ -2640,7 +2640,7 @@ final class SessionController: ObservableObject {
                         await worldStateCache.bumpMutationEpoch()
                     }
                     stateMachine.ledger.consecutiveStepFailures = 0
-                } catch let stepErr as PlumeError where stateMachine.ledger.consecutiveStepFailures < 1 {
+                } catch let stepErr as SlimSkydiveError where stateMachine.ledger.consecutiveStepFailures < 1 {
                     setActuationPassthrough(false)
                     stateMachine.ledger.consecutiveStepFailures += 1
                     let stepMs = DebugTraceStore.ms(tStep0.duration(to: .now))

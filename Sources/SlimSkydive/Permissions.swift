@@ -103,7 +103,7 @@ struct AccessState: Equatable {
 
     func open(_ accessibility: Bool) {
         let key = accessibility ? "Privacy_Accessibility" : "Privacy_ScreenCapture"
-        info = "找到 PlumePilot 并打开开关。列表里没有时，用下方路径手动添加。"
+        info = "找到 SlimSkydive 并打开开关。列表里没有时，用下方路径手动添加。"
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(key)") {
             NSWorkspace.shared.open(url)
         }
@@ -139,7 +139,7 @@ struct PermissionsPane: View {
                         width: 32, height: 32
                     )
                     .onDrag { NSItemProvider(object: appURL as NSURL) }
-                    Text("列表里没有 PlumePilot？").font(.headline)
+                    Text("列表里没有 SlimSkydive？").font(.headline)
                     Spacer()
                     Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([appURL]) }
                     Button("复制路径") {

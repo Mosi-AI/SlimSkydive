@@ -1,5 +1,5 @@
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 /// Persistent warm JSON-RPC 2.0 client driving `codex app-server` over stdio.
 /// Eliminates the multi-second cold start of per-step `codex exec`, streams assistant deltas live,
@@ -85,7 +85,7 @@ actor CodexAppServerClient {
         onPartialText: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
         guard activeTurn == nil else {
-            throw PlumeError("上一轮 Codex 推理正在收尾，请稍候。")
+            throw SlimSkydiveError("上一轮 Codex 推理正在收尾，请稍候。")
         }
         try await ensureDaemonRunning()
         // If attaching new screen images, start a fresh lightweight ephemeral thread (~45ms on the warm daemon)
@@ -119,7 +119,7 @@ actor CodexAppServerClient {
         guard let schemaData = request.jsonSchema.data(using: .utf8),
             let schemaObj = try JSONSerialization.jsonObject(with: schemaData) as? [String: Any]
         else {
-            throw PlumeError("内部动作 Schema 无效。")
+            throw SlimSkydiveError("内部动作 Schema 无效。")
         }
 
         let wireEffort = request.effort == .none ? "low" : request.effort.rawValue
@@ -193,7 +193,7 @@ actor CodexAppServerClient {
         }
         shutdown()
         guard let executable = Self.executableURL else {
-            throw PlumeError("未检测到 Codex CLI，请先安装并使用 `codex login` 登录，或在设置中改用 API Key 供应商。")
+            throw SlimSkydiveError("未检测到 Codex CLI，请先安装并使用 `codex login` 登录，或在设置中改用 API Key 供应商。")
         }
 
         Stage.record(.warmupStarted)
@@ -252,7 +252,7 @@ actor CodexAppServerClient {
             method: "initialize",
             params: [
                 "clientInfo": [
-                    "name": "PlumePilot",
+                    "name": "SlimSkydive",
                     "version": "0.6.0",
                 ]
             ]
@@ -287,7 +287,7 @@ actor CodexAppServerClient {
             let tid = threadObj["id"] as? String,
             !tid.isEmpty
         else {
-            throw PlumeError("无法建立 Codex 持久会话线程，请检查 `codex login` 状态。")
+            throw SlimSkydiveError("无法建立 Codex 持久会话线程，请检查 `codex login` 状态。")
         }
         currentThreadID = tid
         configuredModel = model
@@ -331,7 +331,7 @@ actor CodexAppServerClient {
 
     private func writeRawData(_ data: Data) throws {
         guard let handle = stdinHandle, process?.isRunning == true else {
-            throw PlumeError("Codex 守护连接已断开。")
+            throw SlimSkydiveError("Codex 守护连接已断开。")
         }
         try handle.write(contentsOf: data)
     }
@@ -347,7 +347,7 @@ actor CodexAppServerClient {
     }
 
     private func handleDaemonEOF() {
-        let err = PlumeError("Codex 后台服务已退出，请检查账户登录或网络连接。")
+        let err = SlimSkydiveError("Codex 后台服务已退出，请检查账户登录或网络连接。")
         let waiters = pendingRPCs.values
         pendingRPCs.removeAll()
         for waiter in waiters {
@@ -369,7 +369,7 @@ actor CodexAppServerClient {
             guard let waiter = pendingRPCs.removeValue(forKey: id) else { return }
             if let errObj = json["error"] as? [String: Any] {
                 let msg = (errObj["message"] as? String) ?? "Codex RPC 请求失败。"
-                waiter.resume(throwing: PlumeError(msg))
+                waiter.resume(throwing: SlimSkydiveError(msg))
             } else {
                 let result = (json["result"] as? [String: Any]) ?? [:]
                 waiter.resume(returning: result)
@@ -384,7 +384,7 @@ actor CodexAppServerClient {
                 "id": id,
                 "error": [
                     "code": -32601,
-                    "message": "Tools and external approvals are disabled in PlumePilot planner mode.",
+                    "message": "Tools and external approvals are disabled in SlimSkydive planner mode.",
                 ],
             ])
             return
@@ -455,13 +455,13 @@ actor CodexAppServerClient {
             if status == "failed" {
                 let errMsg = ((turnObj["error"] as? [String: Any])?["message"] as? String)
                     ?? "Codex 模型推理失败，请检查模型名称与账户额度。"
-                turn.continuation.resume(throwing: PlumeError(errMsg))
+                turn.continuation.resume(throwing: SlimSkydiveError(errMsg))
                 return
             }
             let output = (turn.completedItemText ?? turn.accumulatedDelta)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !output.isEmpty else {
-                turn.continuation.resume(throwing: PlumeError("模型返回为空。"))
+                turn.continuation.resume(throwing: SlimSkydiveError("模型返回为空。"))
                 return
             }
             turn.continuation.resume(returning: output)

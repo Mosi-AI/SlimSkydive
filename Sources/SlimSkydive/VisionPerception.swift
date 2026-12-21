@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 import Vision
 
 /// Universal Hybrid Visual Perception Layer:
@@ -8,8 +8,8 @@ import Vision
 /// whenever the frontmost window exposes sparse or missing AX internals (e.g., Qt, DirectUI, Skia, Flutter, `<canvas>`, WebGL, games, remote desktops).
 /// Zero app-specific rules: triggered strictly by spatial AX coverage density inside the active window.
 public enum VisionPerception {
-    public typealias ScreenRect = PlumeCore.NormalizedRect
-    public typealias ScreenPoint = PlumeCore.NormalizedPoint
+    public typealias ScreenRect = SlimSkydiveCore.NormalizedRect
+    public typealias ScreenPoint = SlimSkydiveCore.NormalizedPoint
 
     public struct DetectedItem: Sendable {
         public let label: String

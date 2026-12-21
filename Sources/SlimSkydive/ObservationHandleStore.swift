@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 struct LiveAXHandleEntry: @unchecked Sendable {
     let handle: AXUIElement
@@ -1521,17 +1521,17 @@ final class ObservationHandleStore: @unchecked Sendable {
     /// and invokes `kAXPressAction` directly on the target `AXMenuItem` with zero pixel error!
     func invokeMenuCommand(path rawPath: String, geometry: CaptureGeometry) throws -> String {
         guard AXIsProcessTrusted() else {
-            throw PlumeError("未获得辅助功能权限，无法调用系统菜单命令。")
+            throw SlimSkydiveError("未获得辅助功能权限，无法调用系统菜单命令。")
         }
         guard let targetApp = resolveTargetApp(geometry: geometry),
             targetApp.processIdentifier != getpid()
         else {
-            throw PlumeError("未找到主屏目标应用，无法调用菜单命令。")
+            throw SlimSkydiveError("未找到主屏目标应用，无法调用菜单命令。")
         }
 
         let segments = Self.parseMenuPathSegments(rawPath)
         guard segments.count >= 2 else {
-            throw PlumeError("菜单路径格式应为「一级菜单 > 菜单项」（例如：文件 > 打开文件夹…），收到：\(rawPath)")
+            throw SlimSkydiveError("菜单路径格式应为「一级菜单 > 菜单项」（例如：文件 > 打开文件夹…），收到：\(rawPath)")
         }
 
         let axApp = AXUIElementCreateApplication(targetApp.processIdentifier)
@@ -1539,11 +1539,11 @@ final class ObservationHandleStore: @unchecked Sendable {
         guard let menuBar = Self.copyElement(axApp, kAXMenuBarAttribute),
             let topItems = Self.copyArray(menuBar, kAXChildrenAttribute)
         else {
-            throw PlumeError("应用「\(targetApp.localizedName ?? "")」未暴露系统菜单栏。")
+            throw SlimSkydiveError("应用「\(targetApp.localizedName ?? "")」未暴露系统菜单栏。")
         }
 
         guard let topMatch = Self.matchMenuNode(named: segments[0], in: topItems) else {
-            throw PlumeError("在菜单栏中未找到「\(segments[0])」菜单。")
+            throw SlimSkydiveError("在菜单栏中未找到「\(segments[0])」菜单。")
         }
 
         var currentContainer = topMatch
@@ -1557,7 +1557,7 @@ final class ObservationHandleStore: @unchecked Sendable {
                 let menuChildren = Self.copyArray(menuObj, kAXChildrenAttribute),
                 let matchedItem = Self.matchMenuNode(named: seg, in: menuChildren)
             else {
-                throw PlumeError("在菜单「\(matchedTitles.joined(separator: " > "))」下未找到「\(seg)」。")
+                throw SlimSkydiveError("在菜单「\(matchedTitles.joined(separator: " > "))」下未找到「\(seg)」。")
             }
             let title = Self.copyString(matchedItem, kAXTitleAttribute) ?? seg
             matchedTitles.append(title)
@@ -1565,17 +1565,17 @@ final class ObservationHandleStore: @unchecked Sendable {
             if isLeaf {
                 let enabled = (Self.copyValue(matchedItem, kAXEnabledAttribute) as? Bool) ?? true
                 guard enabled else {
-                    throw PlumeError("菜单项「\(matchedTitles.joined(separator: " > "))」当前处于禁用状态。")
+                    throw SlimSkydiveError("菜单项「\(matchedTitles.joined(separator: " > "))」当前处于禁用状态。")
                 }
                 guard AXUIElementPerformAction(matchedItem, kAXPressAction as CFString) == .success else {
-                    throw PlumeError("触发菜单项「\(matchedTitles.joined(separator: " > "))」失败。")
+                    throw SlimSkydiveError("触发菜单项「\(matchedTitles.joined(separator: " > "))」失败。")
                 }
                 return "菜单「\(matchedTitles.joined(separator: " > "))」已触发"
             } else {
                 currentContainer = matchedItem
             }
         }
-        throw PlumeError("菜单路径为空：\(rawPath)")
+        throw SlimSkydiveError("菜单路径为空：\(rawPath)")
     }
 
     static func parseMenuPathSegments(_ rawPath: String) -> [String] {

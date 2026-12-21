@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/logo.png" width="96" height="96" alt="PlumePilot Logo" />
+<img src="docs/assets/logo.png" width="96" height="96" alt="SlimSkydive Logo" />
 
-# PlumePilot
+# SlimSkydive
 
 **面向 macOS 的原生 Swift 6 实时桌面协作助手**
 
@@ -13,7 +13,7 @@
 [![官网](https://img.shields.io/badge/项目官网-在线演示视频-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/)
 [![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0)
 [![Latency](https://img.shields.io/badge/端到端延迟-660--930ms-10B981?style=flat-square)](#性能实测)
-[![Checks](https://img.shields.io/badge/PlumeChecks-101%20Passed-059669?style=flat-square)](#2-从源码编译与验证)
+[![Checks](https://img.shields.io/badge/SlimSkydiveChecks-101%20Passed-059669?style=flat-square)](#2-从源码编译与验证)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -24,13 +24,13 @@
 
 ---
 
-`PlumePilot` 是一款使用纯原生 **Swift 6（Strict Concurrency）** 从零构建的 macOS 实时多模态桌面协作应用。开启一次会话即可持续听懂语音、以 30 fps 实时观测主屏、融合系统无障碍树与端侧神经网络视觉理解界面、与你并肩操作电脑，并在任意时刻毫秒级响应开口打断、中途改口或物理键鼠接管。
+`SlimSkydive` 是一款使用纯原生 **Swift 6（Strict Concurrency）** 从零构建的 macOS 实时多模态桌面协作应用。开启一次会话即可持续听懂语音、以 30 fps 实时观测主屏、融合系统无障碍树与端侧神经网络视觉理解界面、与你并肩操作电脑，并在任意时刻毫秒级响应开口打断、中途改口或物理键鼠接管。
 
 ### 设计原则
 
 - **零特判（Zero Case-Specific Hacks）**：不针对任何特定应用或网页写硬编码补丁；感知、定位、输入、滚轮与闭环纠偏全部建立在操作系统窗口服务与视觉反馈不变量之上。
 - **主屏隔离（Primary-Display Invariant）**：多显示器环境下严格只采集与操作 Mac 主屏（`CGMainDisplayID`），所有合成指针硬钳制在主屏安全矩形内，绝不误触副屏。
-- **冻结核心（Frozen-Core Reliability）**：零 AppKit 依赖纯逻辑核心 `PlumeCore` 由 **101 项只增不减的自动化回归检查（`FROZEN-A ~ FROZEN-X`）** 守护。
+- **冻结核心（Frozen-Core Reliability）**：零 AppKit 依赖纯逻辑核心 `SlimSkydiveCore` 由 **101 项只增不减的自动化回归检查（`FROZEN-A ~ FROZEN-X`）** 守护。
 
 ---
 
@@ -56,19 +56,19 @@
 
 **灵动胶囊（Dynamic Capsule）** — 实时语音会话自动收缩为 `436×40pt` 单行胶囊（执行期鼠标穿透）
 
-<img src="docs/assets/dynamic-capsule.png" width="436" alt="PlumePilot 灵动胶囊" />
+<img src="docs/assets/dynamic-capsule.png" width="436" alt="SlimSkydive 灵动胶囊" />
 
 <br/><br/>
 
 **悬浮控制舱** — 默认稳态非全双工，实验性全双工支持手动切换，一键选择协作模式与观测开关
 
-<img src="docs/assets/hud-panel.jpg" width="680" alt="PlumePilot 悬浮控制舱" />
+<img src="docs/assets/hud-panel.jpg" width="680" alt="SlimSkydive 悬浮控制舱" />
 
 <br/><br/>
 
 **全链路耗时与调试看板（`⌘D`）** — 分阶段瀑布耗时、SoM 实拍输入帧与流式模型原始返回监控
 
-<img src="docs/assets/debug-panel.jpg" width="760" alt="PlumePilot 全链路调试看板" />
+<img src="docs/assets/debug-panel.jpg" width="760" alt="SlimSkydive 全链路调试看板" />
 
 </div>
 
@@ -174,13 +174,13 @@ flowchart TB
 ```text
 SlimSkydive/
 ├── .github/workflows/release.yml  # macOS arm64 自动回归检查 (release 模式) 与 .dmg/.zip 打包流水线
-├── Package.swift                  # Swift 6.0 包定义 (PlumeCore / PlumePilot / PlumeChecks)
+├── Package.swift                  # Swift 6.0 包定义 (SlimSkydiveCore / SlimSkydive / SlimSkydiveChecks)
 ├── ARCHITECTURE.md                # 系统架构与实时控制链路详述
 ├── Resources/Info.plist           # 应用包配置与 macOS TCC 权限说明
 ├── Sources/
-│   ├── PlumeCore/                 # 零 AppKit 核心域：几何、2D CSG、ClickChannel、时序追踪、动作护栏、Prompt 与状态机
-│   ├── PlumePilot/                # macOS 原生宿主：采集、缓存、AX/Vision、TemporalObserver、SoM、语音、路由、执行、HUD、调试
-│   └── PlumeChecks/               # 101 项无 GUI 确定性回归检查（FROZEN-A ~ FROZEN-X）
+│   ├── SlimSkydiveCore/                 # 零 AppKit 核心域：几何、2D CSG、ClickChannel、时序追踪、动作护栏、Prompt 与状态机
+│   ├── SlimSkydive/                # macOS 原生宿主：采集、缓存、AX/Vision、TemporalObserver、SoM、语音、路由、执行、HUD、调试
+│   └── SlimSkydiveChecks/               # 101 项无 GUI 确定性回归检查（FROZEN-A ~ FROZEN-X）
 ├── docs/
 │   ├── assets/                    # 应用图标 (logo.png) 与界面预览截图
 │   └── RESEARCH.md                # OpenAI Skydive 机制考证与同类开源工作对比
@@ -234,8 +234,8 @@ SlimSkydive/
 
 ```bash
 # CI 包为开源 Ad-hoc 签名，首次启动前清除隔离属性即可
-xattr -cr /Applications/PlumePilot.app
-open /Applications/PlumePilot.app --args --debug
+xattr -cr /Applications/SlimSkydive.app
+open /Applications/SlimSkydive.app --args --debug
 ```
 
 ### 2. 从源码编译与验证
@@ -247,13 +247,13 @@ git clone https://github.com/Mosi-AI/SlimSkydive.git
 cd SlimSkydive
 
 # 运行全部 101 项架构与 FROZEN-A..X 回归检查（release 模式冷编约 31s）
-swift run -c release PlumeChecks
+swift run -c release SlimSkydiveChecks
 
-# 编译、打包图标、签名并校验 dist/PlumePilot.app
+# 编译、打包图标、签名并校验 dist/SlimSkydive.app
 ./scripts/build-app.sh
 
 # 运行端到端生命周期 + Vision/SoM 自检
-./dist/PlumePilot.app/Contents/MacOS/PlumePilot --self-test
+./dist/SlimSkydive.app/Contents/MacOS/SlimSkydive --self-test
 ```
 
 > **本地高频调试提示**：在「钥匙串访问」创建自签名代码签名证书 `OpenSkydive Local Dev`，之后使用 `SIGN_IDENTITY="OpenSkydive Local Dev" ./scripts/build-app.sh`，重打包可持久保留屏幕录制与辅助功能 TCC 授权。
@@ -291,7 +291,7 @@ swift run -c release PlumeChecks
 | 语音 **“停 / 别动 / 取消 / Stop”** | 本地 `0ms` 急停（不经过云端往返） |
 | 语音 **“确认 / 允许 / 继续 / Yes”** | 放行高危拦截步骤 |
 | **大幅移动物理鼠标（`>210pt`）** | 物理接管并立即中止当前自动化轮次 |
-| `⌘D`（激活窗口时）或点击 `🐞` | 打开实时全链路调试面板（`~/.plumepilot/latest-debug-trace.md`，`0600`） |
+| `⌘D`（激活窗口时）或点击 `🐞` | 打开实时全链路调试面板（`~/.slimskydive/latest-debug-trace.md`，`0600`） |
 
 ---
 

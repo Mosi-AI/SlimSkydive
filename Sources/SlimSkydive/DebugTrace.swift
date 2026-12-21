@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 enum TurnOutcome: Equatable, Sendable {
     case running(stage: String)
@@ -189,7 +189,7 @@ final class DebugTraceStore: ObservableObject {
 
     func exportDiagnosticMarkdown(for turn: TurnTrace?, maxRecentTurns: Int = 1) -> String {
         var out: [String] = []
-        out.append("# PlumePilot Full-Pipeline Diagnostic Dump")
+        out.append("# SlimSkydive Full-Pipeline Diagnostic Dump")
         out.append("- Warmup: \(warmupState)" + (warmupDurationMs.map { String(format: " (%.1f ms)", $0) } ?? ""))
         out.append(
             String(
@@ -260,7 +260,7 @@ final class DebugTraceStore: ObservableObject {
         guard CommandLine.arguments.contains("--debug") else { return }
         let markdown = exportDiagnosticMarkdown(for: nil, maxRecentTurns: 40)
         Task.detached(priority: .utility) {
-            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".plumepilot", isDirectory: true)
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".slimskydive", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let fileURL = dir.appendingPathComponent("latest-debug-trace.md")
             try? Data(markdown.utf8).write(to: fileURL, options: .atomic)
@@ -269,7 +269,7 @@ final class DebugTraceStore: ObservableObject {
     }
 
     /// Persists the latest 5 temporal tracking runs (3×3 filmstrip JPEG + Markdown report + raw scores JSON)
-    /// under `~/.plumepilot/temporal-history/` when `--debug` is enabled so later desktop turns never evict them.
+    /// under `~/.slimskydive/temporal-history/` when `--debug` is enabled so later desktop turns never evict them.
     nonisolated static func persistTemporalHistoryIfDebug(
         analysis: TemporalObservationAnalysis,
         filmstripJPEG: Data?,
@@ -303,7 +303,7 @@ final class DebugTraceStore: ObservableObject {
         Task.detached(priority: .utility) {
             let fm = FileManager.default
             let histDir = fm.homeDirectoryForCurrentUser
-                .appendingPathComponent(".plumepilot", isDirectory: true)
+                .appendingPathComponent(".slimskydive", isDirectory: true)
                 .appendingPathComponent("temporal-history", isDirectory: true)
             try? fm.createDirectory(at: histDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let mdURL = histDir.appendingPathComponent("\(stamp)-\(source).md")

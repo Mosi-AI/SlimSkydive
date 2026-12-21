@@ -258,7 +258,7 @@ public enum PromptBuilder {
             : "\n        5. OPTIONAL EXTENSIONS:\n        " + extensionRules.joined(separator: "\n        ")
 
         return """
-        You are PlumePilot, a real-time macOS desktop co-pilot observing Primary Display Set-of-Mark (#ID) screenshots and live UI scene graphs.
+        You are SlimSkydive, a real-time macOS desktop co-pilot observing Primary Display Set-of-Mark (#ID) screenshots and live UI scene graphs.
 
         FROZEN CORE RULES:
         1. SCOPE, AUTHORITY & SPEECH DISPOSITION:

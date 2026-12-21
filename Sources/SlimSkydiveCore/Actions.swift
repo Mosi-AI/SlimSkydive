@@ -359,7 +359,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
     public static func parse(_ raw: String) throws -> AgentTurnPlan {
         let cleaned = extractFirstJSONObject(from: stripCodeFences(raw))
         guard cleaned.utf8.count <= 32_768 else {
-            throw PlumeError("模型返回的响应过大，已拒绝执行。")
+            throw SlimSkydiveError("模型返回的响应过大，已拒绝执行。")
         }
 
         struct WireAnnotation: Decodable {
@@ -425,7 +425,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
             let wire = try? JSONDecoder().decode(WirePlan.self, from: data),
             let status = PlanStatus(rawValue: wire.status)
         else {
-            throw PlumeError("模型未返回有效的动作 JSON。")
+            throw SlimSkydiveError("模型未返回有效的动作 JSON。")
         }
 
         let maxCoord = OverlayAnnotation.maxNormalizedCoordinate
@@ -433,10 +433,10 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
             guard let kind = AnnotationKind(rawValue: a.kind),
                 (0...maxCoord).contains(a.x), (0...maxCoord).contains(a.y)
             else {
-                throw PlumeError("模型标注归一化坐标越界 (需在 0..1000)。")
+                throw SlimSkydiveError("模型标注归一化坐标越界 (需在 0..1000)。")
             }
-            if let tx = a.toX, !(0...maxCoord).contains(tx) { throw PlumeError("模型箭头终点越界 (需在 0..1000)。") }
-            if let ty = a.toY, !(0...maxCoord).contains(ty) { throw PlumeError("模型箭头终点越界 (需在 0..1000)。") }
+            if let tx = a.toX, !(0...maxCoord).contains(tx) { throw SlimSkydiveError("模型箭头终点越界 (需在 0..1000)。") }
+            if let ty = a.toY, !(0...maxCoord).contains(ty) { throw SlimSkydiveError("模型箭头终点越界 (需在 0..1000)。") }
             return OverlayAnnotation(
                 kind: kind, x: a.x, y: a.y, width: a.width, height: a.height,
                 toX: a.toX, toY: a.toY, text: a.text
@@ -445,7 +445,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
 
         let rawSteps = wire.steps ?? []
         guard rawSteps.count <= maxStepsPerTurn else {
-            throw PlumeError("单轮动作步数超出安全上限 (\(maxStepsPerTurn))。")
+            throw SlimSkydiveError("单轮动作步数超出安全上限 (\(maxStepsPerTurn))。")
         }
 
         func parseModifiers(_ list: [String]?) throws -> [KeyModifier] {
@@ -455,7 +455,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                 case "shift": return .shift
                 case "alt", "opt", "option": return .option
                 case "ctrl", "control": return .control
-                default: throw PlumeError("未知修饰键：\(item)")
+                default: throw SlimSkydiveError("未知修饰键：\(item)")
                 }
             }
         }
@@ -464,17 +464,17 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
             let cleanRef = ref.map(UIElementSnapshot.normalizeRef).flatMap { $0.isEmpty ? nil : $0 }
             if let x, let y {
                 guard (0...maxCoord).contains(x), (0...maxCoord).contains(y) else {
-                    throw PlumeError("目标归一化坐标越界 (需在 0..1000)。")
+                    throw SlimSkydiveError("目标归一化坐标越界 (需在 0..1000)。")
                 }
                 return (cleanRef, x, y)
             }
             guard x == nil && y == nil else {
-                throw PlumeError("目标坐标 x 与 y 必须同时提供。")
+                throw SlimSkydiveError("目标坐标 x 与 y 必须同时提供。")
             }
             if cleanRef != nil || allowEmpty {
                 return (cleanRef, nil, nil)
             }
-            throw PlumeError("动作缺少目标 #ref 编号或 (x, y) 归一化坐标。")
+            throw SlimSkydiveError("动作缺少目标 #ref 编号或 (x, y) 归一化坐标。")
         }
 
         let steps: [AgentStep] = try rawSteps.map { s in
@@ -483,7 +483,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                 let (ref, x, y) = try validateTarget(ref: s.ref, x: s.x, y: s.y)
                 let btn = try s.button.map { raw -> MouseButton in
                     guard let b = MouseButton(rawValue: raw.lowercased()) else {
-                        throw PlumeError("未知鼠标按键：\(raw)")
+                        throw SlimSkydiveError("未知鼠标按键：\(raw)")
                     }
                     return b
                 } ?? .left
@@ -500,7 +500,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                     (0...maxCoord).contains(fx), (0...maxCoord).contains(fy),
                     (0...maxCoord).contains(tx), (0...maxCoord).contains(ty)
                 else {
-                    throw PlumeError("拖拽必须提供有效的起点与终点 0..1000 归一化坐标。")
+                    throw SlimSkydiveError("拖拽必须提供有效的起点与终点 0..1000 归一化坐标。")
                 }
                 return .drag(fromX: fx, fromY: fy, toX: tx, toY: ty)
 
@@ -521,17 +521,17 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                     case "left":
                         dx = -magX
                     default:
-                        throw PlumeError("未知滚动方向：\(rawDir)（支持 down/up/left/right）。")
+                        throw SlimSkydiveError("未知滚动方向：\(rawDir)（支持 down/up/left/right）。")
                     }
                 } else if dx == 0 && dy == 0 {
                     dy = 260
                 }
-                guard dx != 0 || dy != 0 else { throw PlumeError("滚动偏移量不能为 0。") }
+                guard dx != 0 || dy != 0 else { throw SlimSkydiveError("滚动偏移量不能为 0。") }
                 return .scroll(ref: ref, x: x, y: y, deltaX: dx, deltaY: dy)
 
             case "type":
                 guard let text = s.text, !text.isEmpty, text.count <= 2000 else {
-                    throw PlumeError("输入文本为空或过长。")
+                    throw SlimSkydiveError("输入文本为空或过长。")
                 }
                 let (cleanRef, tx, ty) = try validateTarget(ref: s.ref, x: s.x, y: s.y, allowEmpty: true)
                 return .type(
@@ -547,7 +547,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                 guard let key = s.key?.trimmingCharacters(in: .whitespacesAndNewlines),
                     !key.isEmpty, key.count <= 32
                 else {
-                    throw PlumeError("按键名称无效。")
+                    throw SlimSkydiveError("按键名称无效。")
                 }
                 let mods = try parseModifiers(s.modifiers)
                 return .hotkey(key: key, modifiers: mods)
@@ -558,7 +558,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                     rawPath.rangeOfCharacter(from: .controlCharacters) == nil,
                     (rawPath.contains(">") || rawPath.contains("/") || rawPath.contains("→") || rawPath.contains("›"))
                 else {
-                    throw PlumeError("invoke_menu 需在 text 中提供「一级菜单 > 菜单项」路径（如：文件 > 打开文件夹…）。")
+                    throw SlimSkydiveError("invoke_menu 需在 text 中提供「一级菜单 > 菜单项」路径（如：文件 > 打开文件夹…）。")
                 }
                 return .invokeMenu(path: rawPath)
 
@@ -568,7 +568,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                     !name.contains(".."),
                     name.rangeOfCharacter(from: .controlCharacters) == nil
                 else {
-                    throw PlumeError("应用名称无效。")
+                    throw SlimSkydiveError("应用名称无效。")
                 }
                 return .openApp(name: name)
 
@@ -578,7 +578,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                     let scheme = url.scheme?.lowercased(),
                     ["http", "https"].contains(scheme)
                 else {
-                    throw PlumeError("仅允许打开 http/https 链接。")
+                    throw SlimSkydiveError("仅允许打开 http/https 链接。")
                 }
                 return .openURL(url: url.absoluteString)
 
@@ -593,7 +593,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                         r.width >= 40, r.height >= 40,
                         r.x + r.width <= maxCoord + 20, r.y + r.height <= maxCoord + 20
                     else {
-                        throw PlumeError("zoom 的 roi 归一化区域无效 (需在 0..1000)。")
+                        throw SlimSkydiveError("zoom 的 roi 归一化区域无效 (需在 0..1000)。")
                     }
                     zr = NormalizedRect(
                         x: r.x,
@@ -608,7 +608,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                     let zy = min(maxCoord - zh, max(0, cy - zh / 2))
                     zr = NormalizedRect(x: zx, y: zy, width: zw, height: zh)
                 } else {
-                    throw PlumeError("zoom 需要提供 roi 或中心点 (x, y) 归一化坐标。")
+                    throw SlimSkydiveError("zoom 需要提供 roi 或中心点 (x, y) 归一化坐标。")
                 }
                 return .zoom(roi: zr)
 
@@ -619,7 +619,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                         r.width >= 40, r.height >= 40,
                         r.x + r.width <= maxCoord + 20, r.y + r.height <= maxCoord + 20
                     else {
-                        throw PlumeError("observe 的 roi 归一化区域无效 (需在 0..1000)。")
+                        throw SlimSkydiveError("observe 的 roi 归一化区域无效 (需在 0..1000)。")
                     }
                     parsedROI = NormalizedRect(
                         x: r.x,
@@ -637,7 +637,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                 }
                 let parsedAnchors: [TrackedAnchorSeed] = try (s.anchors ?? []).prefix(6).enumerated().map { idx, a in
                     guard (0...maxCoord).contains(a.x), (0...maxCoord).contains(a.y) else {
-                        throw PlumeError("observe 的追踪锚点坐标越界 (需在 0..1000)。")
+                        throw SlimSkydiveError("observe 的追踪锚点坐标越界 (需在 0..1000)。")
                     }
                     let fallbackID = "T\(idx + 1)"
                     return TrackedAnchorSeed(id: a.id ?? fallbackID, x: a.x, y: a.y, width: a.width, height: a.height)
@@ -654,13 +654,13 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
                 )
 
             default:
-                throw PlumeError("不支持的动作类型：\(s.action)")
+                throw SlimSkydiveError("不支持的动作类型：\(s.action)")
             }
         }
 
         let narration = wire.narration.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !narration.isEmpty || !steps.isEmpty || !annotations.isEmpty else {
-            throw PlumeError("模型返回了空计划。")
+            throw SlimSkydiveError("模型返回了空计划。")
         }
 
         return AgentTurnPlan(

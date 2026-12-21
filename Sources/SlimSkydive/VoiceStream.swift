@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 import Speech
 
 enum VoiceEvent: Sendable {
@@ -34,14 +34,14 @@ struct PCMChunk: @unchecked Sendable {
 
     init(_ original: AVAudioPCMBuffer) throws {
         guard let copy = AVAudioPCMBuffer(pcmFormat: original.format, frameCapacity: original.frameLength) else {
-            throw PlumeError("音频缓冲区分配失败。")
+            throw SlimSkydiveError("音频缓冲区分配失败。")
         }
         copy.frameLength = original.frameLength
         let dst = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
         let src = UnsafeMutableAudioBufferListPointer(original.mutableAudioBufferList)
         for i in 0..<min(dst.count, src.count) {
             guard let to = dst[i].mData, let from = src[i].mData, dst[i].mDataByteSize >= src[i].mDataByteSize else {
-                throw PlumeError("麦克风音频通道格式变化。")
+                throw SlimSkydiveError("麦克风音频通道格式变化。")
             }
             memcpy(to, from, Int(src[i].mDataByteSize))
         }
@@ -63,7 +63,7 @@ enum VoiceStream {
     ) async throws {
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
             Stage.record(.microphoneDenied)
-            throw PlumeError("麦克风未获授权，请在系统设置中允许访问麦克风，或使用文字输入。")
+            throw SlimSkydiveError("麦克风未获授权，请在系统设置中允许访问麦克风，或使用文字输入。")
         }
         Stage.record(.microphoneAllowed)
         try Task.checkCancellation()
@@ -81,7 +81,7 @@ enum VoiceStream {
         }
         let format = inputNode.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else {
-            throw PlumeError("未检测到可用的麦克风输入设备。")
+            throw SlimSkydiveError("未检测到可用的麦克风输入设备。")
         }
 
         let (pcmStream, continuation) = PCMStream.makeStream(bufferingPolicy: .bufferingOldest(48))
@@ -90,14 +90,14 @@ enum VoiceStream {
             object: engine,
             queue: nil
         ) { _ in
-            continuation.finish(throwing: PlumeError("音频输入设备已变更，请重新开启语音。"))
+            continuation.finish(throwing: SlimSkydiveError("音频输入设备已变更，请重新开启语音。"))
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             do {
                 if case .dropped = continuation.yield(try PCMChunk(buffer)) {
                     gate.interrupt()
-                    continuation.finish(throwing: PlumeError("音频处理队列积压，已安全停止。"))
+                    continuation.finish(throwing: SlimSkydiveError("音频处理队列积压，已安全停止。"))
                 }
             } catch {
                 continuation.finish(throwing: error)
@@ -176,7 +176,7 @@ enum VoiceStream {
             try Task.checkCancellation()
             let buf = chunk.buffer
             guard buf.frameLength > 0, let channel = buf.floatChannelData?[0] else {
-                throw PlumeError("需要浮点型麦克风 PCM 流。")
+                throw SlimSkydiveError("需要浮点型麦克风 PCM 流。")
             }
             let seconds = Double(buf.frameLength) / buf.format.sampleRate
             var energy: Float = 0
@@ -195,7 +195,7 @@ enum VoiceStream {
                 }
             } else {
                 guard boundary.currentDuration < 120 else {
-                    throw PlumeError("连续收音超过 120 秒未检测到停顿，请检查麦克风或环境噪音。")
+                    throw SlimSkydiveError("连续收音超过 120 秒未检测到停顿，请检查麦克风或环境噪音。")
                 }
                 _ = activeFeed?.yield(chunk)
             }
@@ -378,7 +378,7 @@ enum VoiceStream {
             }
         }
         guard authStatus == .authorized, SFSpeechRecognizer(locale: locale)?.isAvailable == true else {
-            throw PlumeError("本机语音识别未就绪（请在系统设置中开启语音识别或安装 \(locale.identifier) 离线语音包）。")
+            throw SlimSkydiveError("本机语音识别未就绪（请在系统设置中开启语音识别或安装 \(locale.identifier) 离线语音包）。")
         }
     }
 
@@ -488,7 +488,7 @@ enum VoiceStream {
             try? await analyzer.setContext(ctx)
         }
         guard let targetFormat else {
-            throw PlumeError("无法匹配本机 SpeechAnalyzer 音频格式。")
+            throw SlimSkydiveError("无法匹配本机 SpeechAnalyzer 音频格式。")
         }
         let (analyzerStream, analyzerFeed) = AsyncStream.makeStream(
             of: AnalyzerInput.self,
@@ -812,7 +812,7 @@ enum VoiceStream {
                 guard let converter,
                     let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outFrames)
                 else {
-                    throw PlumeError("音频采样率转换失败。")
+                    throw SlimSkydiveError("音频采样率转换失败。")
                 }
                 nonisolated(unsafe) var consumed = false
                 nonisolated(unsafe) let srcBuffer = src
@@ -827,7 +827,7 @@ enum VoiceStream {
                     return srcBuffer
                 }
                 if let convError { throw convError }
-                guard status != .error else { throw PlumeError("音频流转换出错。") }
+                guard status != .error else { throw SlimSkydiveError("音频流转换出错。") }
                 if outBuf.frameLength > 0 {
                     _ = analyzerFeed.yield(AnalyzerInput(buffer: outBuf))
                 }
@@ -861,7 +861,7 @@ enum VoiceStream {
         emit: @escaping VoiceEventSink
     ) async throws -> (text: String, alternatives: [String], lowConfidenceSpans: [VoiceBoundary.LowConfidenceSpan]) {
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-            throw PlumeError("当前系统的语音识别服务不可用。")
+            throw SlimSkydiveError("当前系统的语音识别服务不可用。")
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true

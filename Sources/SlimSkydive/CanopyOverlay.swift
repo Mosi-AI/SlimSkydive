@@ -1,5 +1,5 @@
 import AppKit
-import PlumeCore
+import SlimSkydiveCore
 import QuartzCore
 
 private final class CanopyPanel: NSPanel {

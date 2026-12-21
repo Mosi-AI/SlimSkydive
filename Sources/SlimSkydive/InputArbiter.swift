@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 /// Arbitrates physical user input vs. assistant synthetic events (`SkydiveSyntheticEventTag`):
 /// 1. Global Double-Tap `Esc` (within 550ms) stops everything immediately from ANY focused app.

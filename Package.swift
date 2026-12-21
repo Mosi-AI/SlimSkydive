@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "PlumePilot",
+    name: "SlimSkydive",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "PlumeCore", targets: ["PlumeCore"]),
-        .executable(name: "PlumePilot", targets: ["PlumePilot"]),
+        .library(name: "SlimSkydiveCore", targets: ["SlimSkydiveCore"]),
+        .executable(name: "SlimSkydive", targets: ["SlimSkydive"]),
     ],
     targets: [
-        .target(name: "PlumeCore"),
-        .executableTarget(name: "PlumePilot", dependencies: ["PlumeCore"]),
-        .executableTarget(name: "PlumeChecks", dependencies: ["PlumeCore"]),
+        .target(name: "SlimSkydiveCore"),
+        .executableTarget(name: "SlimSkydive", dependencies: ["SlimSkydiveCore"]),
+        .executableTarget(name: "SlimSkydiveChecks", dependencies: ["SlimSkydiveCore"]),
     ],
     swiftLanguageModes: [.v6]
 )

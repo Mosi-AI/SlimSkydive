@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
-import PlumeCore
+import SlimSkydiveCore
 import UniformTypeIdentifiers
 
 /// Thread-safe CoreGraphics + CoreText Set-of-Mark (`#ID`), Calibrated `0..1000` Edge Rulers,

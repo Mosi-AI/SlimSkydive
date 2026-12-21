@@ -3,7 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 /// Main-Screen Co-Pilot Actuator (Decision #1 + Decision #2 Scheme A):
 /// - Drives pointer, clicks, hovers, drags, smooth pixel scrolling, Unicode typing, hotkeys, and app/URL opening.
@@ -177,7 +177,7 @@ actor DesktopActuator {
             throw CancellationError()
         }
         guard CGMainDisplayID() == geometry.displayID else {
-            throw PlumeError("主显示器配置已变化，已中止当前操作。")
+            throw SlimSkydiveError("主显示器配置已变化，已中止当前操作。")
         }
 
         switch step {
@@ -393,13 +393,13 @@ actor DesktopActuator {
             }
             // Re-verify we did not land inside a password field!
             if liveFocus.isSecureFocus {
-                throw PlumeError("目标为密码安全输入框，已停止自动输入，请亲自输入密码。")
+                throw SlimSkydiveError("目标为密码安全输入框，已停止自动输入，请亲自输入密码。")
             }
             if !liveFocus.hasEditableFocus, let hit = axInspector.inspectHit(at: currentMouseQuartzLocation(in: geometry)), hit.secure {
-                throw PlumeError("目标为密码安全输入框，已停止自动输入，请亲自输入密码。")
+                throw SlimSkydiveError("目标为密码安全输入框，已停止自动输入，请亲自输入密码。")
             }
             if let nonTextRole = liveFocus.nonEditableFocusedRole {
-                throw PlumeError("当前焦点位于非文本控件 (\(nonTextRole)) 而非可编辑输入框，已拦截输入以防误操作文件或列表，请先激活文本输入框。")
+                throw SlimSkydiveError("当前焦点位于非文本控件 (\(nonTextRole)) 而非可编辑输入框，已拦截输入以防误操作文件或列表，请先激活文本输入框。")
             }
             guard gate.admitStep(ticket, condition: !Task.isCancelled) else { throw CancellationError() }
 
@@ -455,7 +455,7 @@ actor DesktopActuator {
             let modSet = Set(modifiers)
             let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if modSet == [.command] && cleanKey == "space" {
-                throw PlumeError("已拦截 ⌘Space（多输入法环境下会切换输入法而非打开搜索），请改用 open_app 直接打开目标应用。")
+                throw SlimSkydiveError("已拦截 ⌘Space（多输入法环境下会切换输入法而非打开搜索），请改用 open_app 直接打开目标应用。")
             }
             try requireAccessibility()
             await ensureExternalTargetAppActiveIfNeeded(geometry: geometry)
@@ -503,7 +503,7 @@ actor DesktopActuator {
         geometry: CaptureGeometry
     ) async throws -> String {
         guard let appURL = Self.resolveInstalledApp(named: name) else {
-            throw PlumeError("未在系统中找到本地应用「\(name)」（若这是网站、在线工具或网页小游戏，请改用 open_url 打开对应网址或搜索页）。")
+            throw SlimSkydiveError("未在系统中找到本地应用「\(name)」（若这是网站、在线工具或网页小游戏，请改用 open_url 打开对应网址或搜索页）。")
         }
         guard gate.admitStep(ticket, condition: !Task.isCancelled) else {
             throw CancellationError()
@@ -552,7 +552,7 @@ actor DesktopActuator {
         geometry: CaptureGeometry
     ) async throws -> String {
         guard let url = URL(string: rawURL) else {
-            throw PlumeError("URL 格式无效。")
+            throw SlimSkydiveError("URL 格式无效。")
         }
         guard gate.admitStep(ticket, condition: !Task.isCancelled) else {
             throw CancellationError()
@@ -609,7 +609,7 @@ actor DesktopActuator {
 
     private func requireAccessibility() throws {
         guard AXIsProcessTrusted() else {
-            throw PlumeError("尚未授予「辅助功能」权限，请在设置中开启后再执行桌面操作。")
+            throw SlimSkydiveError("尚未授予「辅助功能」权限，请在设置中开启后再执行桌面操作。")
         }
     }
 
@@ -748,7 +748,7 @@ actor DesktopActuator {
         if let x, let y {
             return geometry.toQuartz(NormalizedPoint(x: x, y: y))
         }
-        throw PlumeError("目标控件 #\(ref ?? "?") 已不在主屏当前视图中，请重新观察后再操作。")
+        throw SlimSkydiveError("目标控件 #\(ref ?? "?") 已不在主屏当前视图中，请重新观察后再操作。")
     }
 
     private func clampToPrimary(_ point: CGPoint, geometry: CaptureGeometry) -> CGPoint {
@@ -858,7 +858,7 @@ actor DesktopActuator {
             guard let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: point, mouseButton: cgButton),
                 let up = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: point, mouseButton: cgButton)
             else {
-                throw PlumeError("无法创建合成鼠标点击事件。")
+                throw SlimSkydiveError("无法创建合成鼠标点击事件。")
             }
             down.flags = flags
             up.flags = flags
@@ -884,7 +884,7 @@ actor DesktopActuator {
     ) async throws {
         let src = makeTaggedEventSource()
         guard let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left) else {
-            throw PlumeError("无法创建拖拽事件。")
+            throw SlimSkydiveError("无法创建拖拽事件。")
         }
         notifySyntheticPointer(start)
         stampAndPost(down)
@@ -1012,7 +1012,7 @@ actor DesktopActuator {
             guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
                 let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false)
             else {
-                throw PlumeError("无法创建 Unicode 字符输入事件。")
+                throw SlimSkydiveError("无法创建 Unicode 字符输入事件。")
             }
             down.flags = []
             up.flags = []
@@ -1093,14 +1093,14 @@ actor DesktopActuator {
 
     private func postKey(key: String, modifiers: [KeyModifier]) throws {
         guard let keyCode = Self.virtualKeyCode(for: key) else {
-            throw PlumeError("不支持的按键名称：\(key)")
+            throw SlimSkydiveError("不支持的按键名称：\(key)")
         }
         let src = makeTaggedEventSource()
         let flags = Self.cgFlags(from: modifiers)
         guard let down = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true),
             let up = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false)
         else {
-            throw PlumeError("无法创建快捷键事件。")
+            throw SlimSkydiveError("无法创建快捷键事件。")
         }
         down.flags = flags
         up.flags = flags

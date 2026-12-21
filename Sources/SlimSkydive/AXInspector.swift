@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 /// Background Accessibility engine:
 /// 1. Captures Set-of-Mark (`#1`, `#2`, ...) snapshots of the active target app on the Primary Display

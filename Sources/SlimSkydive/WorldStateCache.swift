@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 struct PreparedWorldSnapshot: Sendable {
     let frame: LiveScreenFrame
@@ -45,7 +45,7 @@ actor WorldStateCache {
     private var latestCached: PreparedWorldSnapshot?
     private var lastRetainedScene: PreparedWorldSnapshot?
     private var lastAXCoverage: AXCoverage = .rich
-    private var lastKnownWindowBox: PlumeCore.NormalizedRect?
+    private var lastKnownWindowBox: SlimSkydiveCore.NormalizedRect?
     private var debounceTask: Task<Void, Never>?
     private var inFlight: (
         epoch: UInt64,
@@ -105,7 +105,7 @@ actor WorldStateCache {
         stream: PrimaryScreenStream?,
         fallbackFrame: LiveScreenFrame?,
         geometry: CaptureGeometry,
-        hudNormRect: PlumeCore.NormalizedRect?,
+        hudNormRect: SlimSkydiveCore.NormalizedRect?,
         lastPointerPoint: NormalizedPoint?,
         debounceMs: Int = 55
     ) {
@@ -136,7 +136,7 @@ actor WorldStateCache {
         stream: PrimaryScreenStream?,
         fallbackFrame: LiveScreenFrame?,
         geometry: CaptureGeometry,
-        hudNormRect: PlumeCore.NormalizedRect?,
+        hudNormRect: SlimSkydiveCore.NormalizedRect?,
         lastPointerPoint: NormalizedPoint?,
         forceFreshPerception: Bool = false
     ) async -> PreparedWorldSnapshot? {

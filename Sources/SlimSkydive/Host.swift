@@ -1,6 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
-import PlumeCore
+import SlimSkydiveCore
 import SwiftUI
 
 /// Pure borderless floating HUD window with explicit `.accessory`-app click activation
@@ -113,7 +113,7 @@ final class AppHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appMenu.addItem(withTitle: "打开全链路调试面板", action: #selector(openDebugPanel), keyEquivalent: "d").target = self
         appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 PlumePilot", action: #selector(quitApp), keyEquivalent: "q").target = self
+        appMenu.addItem(withTitle: "退出 SlimSkydive", action: #selector(quitApp), keyEquivalent: "q").target = self
         appMenuItem.submenu = appMenu
 
         let editMenuItem = NSMenuItem()
@@ -271,7 +271,7 @@ final class AppHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "PlumePilot · 全链路耗时与模型输入/返回调试面板"
+        win.title = "SlimSkydive · 全链路耗时与模型输入/返回调试面板"
         win.isReleasedWhenClosed = false
         win.contentView = NSHostingView(rootView: DebugPanelView(traceStore: session.debugTrace))
         win.delegate = self
@@ -316,7 +316,7 @@ final class AppHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "PlumePilot · 设置"
+        win.title = "SlimSkydive · 设置"
         win.isReleasedWhenClosed = false
         win.hidesOnDeactivate = false
         win.level = .floating
@@ -398,16 +398,16 @@ final class AppHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func setupMenuBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "PlumePilot")
+        item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SlimSkydive")
         let menu = NSMenu()
-        menu.addItem(withTitle: "PlumePilot · 主屏实时桌面助手", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "SlimSkydive · 主屏实时桌面助手", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         let entries: [(String, Selector)] = [
             ("显示 / 聚焦面板   ⌃⌥ Space", #selector(toggleHUD)),
             ("打开全链路调试面板   ⌘D", #selector(openDebugPanel)),
             ("立即打断操作   ⌃⌥ . / 双击 Esc", #selector(emergencyStopFromMenu)),
             ("设置…", #selector(openSettings)),
-            ("退出 PlumePilot", #selector(quitApp)),
+            ("退出 SlimSkydive", #selector(quitApp)),
         ]
         for (title, sel) in entries {
             let m = menu.addItem(withTitle: title, action: sel, keyEquivalent: "")
@@ -608,7 +608,7 @@ final class AppHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 @main
-struct PlumePilotApp {
+struct SlimSkydiveApp {
     @MainActor
     static func main() {
         if CommandLine.arguments.contains("--permissions") {

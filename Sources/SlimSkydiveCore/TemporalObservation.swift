@@ -19,7 +19,7 @@ public struct TrackedAnchorSeed: Codable, Equatable, Sendable {
 }
 
 /// Compact downsampled 30fps BGRA frame (`448×252` = `1/3` of `1344×756`) stored in the rolling temporal ring buffer.
-/// Pure value-semantic Swift type so full 30fps kinematic tracking runs off-main-thread and is deterministically testable in `PlumeChecks`.
+/// Pure value-semantic Swift type so full 30fps kinematic tracking runs off-main-thread and is deterministically testable in `SlimSkydiveChecks`.
 public struct TemporalFrameSample: Sendable {
     public static let defaultWidth = 448
     public static let defaultHeight = 252
@@ -674,7 +674,7 @@ public enum TemporalMotionGate {
     }
 }
 
-/// Pure deterministic epistemic safety & auto-re-arm predicate shared between runtime execution and `PlumeChecks`.
+/// Pure deterministic epistemic safety & auto-re-arm predicate shared between runtime execution and `SlimSkydiveChecks`.
 public enum TemporalEpistemicGate {
     public struct TrackSnapshot: Sendable {
         public let boxes: [NormalizedRect]

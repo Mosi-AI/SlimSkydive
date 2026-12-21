@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-public struct PlumeError: LocalizedError, Sendable, Equatable {
+public struct SlimSkydiveError: LocalizedError, Sendable, Equatable {
     public let message: String
     public init(_ message: String) {
         self.message = message

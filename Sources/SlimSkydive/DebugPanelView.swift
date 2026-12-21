@@ -1,9 +1,9 @@
 import AppKit
-import PlumeCore
+import SlimSkydiveCore
 import SwiftUI
 
 /// Resizable, multi-monitor-friendly live X-ray inspector window.
-/// Can be dragged onto a secondary monitor while PlumePilot observes & operates the Primary Display.
+/// Can be dragged onto a secondary monitor while SlimSkydive observes & operates the Primary Display.
 struct DebugPanelView: View {
     @ObservedObject var traceStore: DebugTraceStore
 

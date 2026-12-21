@@ -1,7 +1,7 @@
 import CoreGraphics
 import CoreText
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 /// Outcome of a passive 30fps spatio-temporal observation window (`AgentStep.observe`),
 /// attaching a `1344×756` `3×3` Annotated Temporal Filmstrip (`referenceFrameJPEG`) and a structured 30fps kinematic report
@@ -68,7 +68,7 @@ enum TemporalObserver {
         gate: ActionGate
     ) async throws -> TemporalObservationOutcome {
         guard let stream else {
-            throw PlumeError("主屏实时视频流尚未开启，无法执行持续盯屏观测。")
+            throw SlimSkydiveError("主屏实时视频流尚未开启，无法执行持续盯屏观测。")
         }
         guard await gate.awaitReady(ticket) else {
             throw CancellationError()

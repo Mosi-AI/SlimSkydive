@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 struct SpeculativePreflightOutcome: Sendable {
     let plan: AgentTurnPlan

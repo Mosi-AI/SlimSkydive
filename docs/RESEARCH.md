@@ -1,6 +1,6 @@
 # Skydive 低延迟研究与证据
 
-[回到架构说明](../ARCHITECTURE.md)　·　[核心架构回归自检](../Sources/PlumeChecks/main.swift)　·　资料快照 2026-12-18 UTC
+[回到架构说明](../ARCHITECTURE.md)　·　[核心架构回归自检](../Sources/SlimSkydiveChecks/main.swift)　·　资料快照 2026-12-18 UTC
 
 ## 结论与证据强度
 
@@ -130,4 +130,4 @@ macOS 客户端用 [ScreenCaptureKit](https://github.com/walidboulanouar/freefal
 | Freefall [原始组](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/benchmarks/speed-baseline.json)与[提前显示组](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/benchmarks/speed-step2-target-feedback.json)，click 各 30 次 | 语音末尾至目标预览，以及到模拟动作确认 | 预览 2,435 → 2,030 ms，动作 2,460 → 2,467 ms | 模拟条件下，预览提前 405 ms，真实动作时钟没有相应改善。这里只测试排程 |
 | Freefall [冷启动组](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/benchmarks/speed-codex-baseline.json)与[预热组](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/benchmarks/speed-codex-step3-warm-provider.json)，search 各 30 次 | 语音末尾至模拟动作确认 | 2,453 → 917 ms | [实验设定](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/BENCHMARKS.md#L153-L188)人为加入 1,500 ms 进程启动成本。说明能把启动藏进语音期，无法预测真实 Codex 服务的节省值 |
 
-**取舍**　借鉴 Freefall 的会话生命周期与动作回执、Opensky 的提前识别、Open Skydive 的可重叠审核、DeskDive 的版本检查和 OpenUltron 的语义定位。首个工作假设是减少一次完整的云端视觉往返通常比再节省几毫秒截图更有价值，详见 [核心架构说明](../ARCHITECTURE.md) 与 [架构回归检查集](../Sources/PlumeChecks/main.swift)。
+**取舍**　借鉴 Freefall 的会话生命周期与动作回执、Opensky 的提前识别、Open Skydive 的可重叠审核、DeskDive 的版本检查和 OpenUltron 的语义定位。首个工作假设是减少一次完整的云端视觉往返通常比再节省几毫秒截图更有价值，详见 [核心架构说明](../ARCHITECTURE.md) 与 [架构回归检查集](../Sources/SlimSkydiveChecks/main.swift)。

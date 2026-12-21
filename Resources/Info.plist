@@ -2,14 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-<key>CFBundleIdentifier</key><string>dev.plumepilot.mac</string>
-<key>CFBundleName</key><string>PlumePilot</string>
-<key>CFBundleDisplayName</key><string>PlumePilot</string>
-<key>CFBundleExecutable</key><string>PlumePilot</string>
+<key>CFBundleIdentifier</key><string>dev.slimskydive.mac</string>
+<key>CFBundleName</key><string>SlimSkydive</string>
+<key>CFBundleDisplayName</key><string>SlimSkydive</string>
+<key>CFBundleExecutable</key><string>SlimSkydive</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.8.0</string>
 <key>CFBundleVersion</key><string>12</string>
-<key>CFBundleIconFile</key><string>PlumePilot</string>
+<key>CFBundleIconFile</key><string>SlimSkydive</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSScreenCaptureUsageDescription</key><string>会话期间实时观测主屏幕画面（自动排除助手自身界面），按需向你选择的模型发送关键帧。</string>

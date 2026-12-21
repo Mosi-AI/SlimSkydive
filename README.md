@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/logo.png" width="96" height="96" alt="PlumePilot Logo" />
+<img src="docs/assets/logo.png" width="96" height="96" alt="SlimSkydive Logo" />
 
-# PlumePilot
+# SlimSkydive
 
 **A native Swift 6 real-time desktop co-pilot for macOS.**
 
@@ -13,7 +13,7 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 [![Website](https://img.shields.io/badge/Live%20Site-Demo%20%26%20Videos-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/)
 [![Release](https://img.shields.io/badge/Release-v0.9.0-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.0)
 [![Latency](https://img.shields.io/badge/E2E%20Latency-660--930ms-10B981?style=flat-square)](#performance)
-[![Checks](https://img.shields.io/badge/PlumeChecks-101%20Passed-059669?style=flat-square)](#build-from-source)
+[![Checks](https://img.shields.io/badge/SlimSkydiveChecks-101%20Passed-059669?style=flat-square)](#build-from-source)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 
 **English** · [简体中文](README.zh-CN.md)
@@ -24,13 +24,13 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 
 ---
 
-`PlumePilot` is a native **Swift 6 (Strict Concurrency)** real-time multimodal desktop assistant built from the ground up for macOS. Start one session and it listens continuously, observes your primary display at 30 fps, fuses the Accessibility tree with on-device Apple Neural Engine vision, operates apps alongside you, and yields instantaneously when you speak over it, change your mind, or grab the mouse.
+`SlimSkydive` is a native **Swift 6 (Strict Concurrency)** real-time multimodal desktop assistant built from the ground up for macOS. Start one session and it listens continuously, observes your primary display at 30 fps, fuses the Accessibility tree with on-device Apple Neural Engine vision, operates apps alongside you, and yields instantaneously when you speak over it, change your mind, or grab the mouse.
 
 ### Design Principles
 
 - **Zero Case-Specific Hacks** — No hardcoded per-app or per-website patches. Perception, targeting, typing, scrolling, and verification rely strictly on OS window-server and visual invariants.
 - **Primary-Display Invariant** — On multi-monitor setups, capture and synthetic pointer injection are strictly confined to the Mac primary display (`CGMainDisplayID`). Secondary monitors stay untouched.
-- **Frozen-Core Reliability** — A pure, AppKit-free core (`PlumeCore`) is guarded by **101 deterministic regression checks (`FROZEN-A ~ FROZEN-X`)** that only grow over time.
+- **Frozen-Core Reliability** — A pure, AppKit-free core (`SlimSkydiveCore`) is guarded by **101 deterministic regression checks (`FROZEN-A ~ FROZEN-X`)** that only grow over time.
 
 ---
 
@@ -56,19 +56,19 @@ Voice-first, sub-second, primary-display isolated, and engineered without app-sp
 
 **Dynamic Capsule** — collapses to a `436×40pt` click-through pill during live voice sessions
 
-<img src="docs/assets/dynamic-capsule.png" width="436" alt="PlumePilot Dynamic Capsule" />
+<img src="docs/assets/dynamic-capsule.png" width="436" alt="SlimSkydive Dynamic Capsule" />
 
 <br/><br/>
 
 **Floating Control Bar** — steady non-full-duplex default, opt-in experimental duplex toggle, and live mode selector
 
-<img src="docs/assets/hud-panel.jpg" width="680" alt="PlumePilot Floating Control Bar" />
+<img src="docs/assets/hud-panel.jpg" width="680" alt="SlimSkydive Floating Control Bar" />
 
 <br/><br/>
 
 **Real-Time Trace & Latency Inspector (`⌘D`)** — per-stage waterfall, prompt/frame preview, and raw SSE output
 
-<img src="docs/assets/debug-panel.jpg" width="760" alt="PlumePilot Trace and Latency Inspector" />
+<img src="docs/assets/debug-panel.jpg" width="760" alt="SlimSkydive Trace and Latency Inspector" />
 
 </div>
 
@@ -173,14 +173,14 @@ flowchart TB
 
 ```text
 SlimSkydive/
-├── .github/workflows/release.yml  # macOS arm64 CI (release PlumeChecks) & .dmg/.zip release pipeline
-├── Package.swift                  # Swift 6.0 manifest (PlumeCore / PlumePilot / PlumeChecks)
+├── .github/workflows/release.yml  # macOS arm64 CI (release SlimSkydiveChecks) & .dmg/.zip release pipeline
+├── Package.swift                  # Swift 6.0 manifest (SlimSkydiveCore / SlimSkydive / SlimSkydiveChecks)
 ├── ARCHITECTURE.md                # Deep-dive system & real-time control architecture
 ├── Resources/Info.plist           # Bundle metadata & macOS TCC usage descriptions
 ├── Sources/
-│   ├── PlumeCore/                 # Zero-AppKit core: Geometry, 2D CSG, ClickChannel, TemporalObservation, Actions, ControlGate, PromptBuilder, TurnStateMachine
-│   ├── PlumePilot/                # Native macOS host: ScreenStream, WorldStateCache, AX/Vision, TemporalObserver, SoM, Voice, ModelRouter, Actuator, HUD, Debug
-│   └── PlumeChecks/               # 101 headless regression & FROZEN-A..X contract checks
+│   ├── SlimSkydiveCore/                 # Zero-AppKit core: Geometry, 2D CSG, ClickChannel, TemporalObservation, Actions, ControlGate, PromptBuilder, TurnStateMachine
+│   ├── SlimSkydive/                # Native macOS host: ScreenStream, WorldStateCache, AX/Vision, TemporalObserver, SoM, Voice, ModelRouter, Actuator, HUD, Debug
+│   └── SlimSkydiveChecks/               # 101 headless regression & FROZEN-A..X contract checks
 ├── docs/
 │   ├── assets/                    # logo.png & UI preview screenshots
 │   └── RESEARCH.md                # Comparative desktop-agent research notes
@@ -234,8 +234,8 @@ Grab the latest `.dmg` or `.zip` from [GitHub Releases](https://github.com/Mosi-
 
 ```bash
 # CI builds are ad-hoc signed; clear the quarantine attribute before first launch
-xattr -cr /Applications/PlumePilot.app
-open /Applications/PlumePilot.app --args --debug
+xattr -cr /Applications/SlimSkydive.app
+open /Applications/SlimSkydive.app --args --debug
 ```
 
 ### 2. Build from Source
@@ -247,13 +247,13 @@ git clone https://github.com/Mosi-AI/SlimSkydive.git
 cd SlimSkydive
 
 # Run all 101 architecture & FROZEN-A..X contract checks (~31s cold in release)
-swift run -c release PlumeChecks
+swift run -c release SlimSkydiveChecks
 
-# Build, icon-bundle, sign, and verify dist/PlumePilot.app
+# Build, icon-bundle, sign, and verify dist/SlimSkydive.app
 ./scripts/build-app.sh
 
 # Run headless lifecycle + Vision/SoM self-test
-./dist/PlumePilot.app/Contents/MacOS/PlumePilot --self-test
+./dist/SlimSkydive.app/Contents/MacOS/SlimSkydive --self-test
 ```
 
 > **Tip for persistent TCC permissions during local development**: Create a self-signed code-signing certificate named `OpenSkydive Local Dev` in Keychain Access, then run `SIGN_IDENTITY="OpenSkydive Local Dev" ./scripts/build-app.sh` so macOS preserves Screen Recording and Accessibility grants across rebuilds.
@@ -291,7 +291,7 @@ Open Settings (`⌘,`) and enable: **Screen Recording**, **Accessibility**, plus
 | Say *"stop" / "wait" / "cancel"* (`停 / 别动 / 取消`) | Local `0ms` stop (no cloud round-trip) |
 | Say *"confirm" / "allow" / "yes"* (`确认 / 允许 / 继续`) | Approve a paused sensitive-action gate |
 | **Move physical mouse `> 210pt`** | Instant manual takeover & abort current turn |
-| `⌘D` (when focused) | Open live Trace & Latency Inspector (`~/.plumepilot/latest-debug-trace.md`, `0600`) |
+| `⌘D` (when focused) | Open live Trace & Latency Inspector (`~/.slimskydive/latest-debug-trace.md`, `0600`) |
 
 ---
 

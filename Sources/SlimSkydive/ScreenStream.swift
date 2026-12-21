@@ -3,7 +3,7 @@ import CoreImage
 import CoreVideo
 import Foundation
 import ImageIO
-import PlumeCore
+import SlimSkydiveCore
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -62,8 +62,8 @@ final class PrimaryScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var lastTemporalBGRA: [UInt8]?
     private var activeTemporalObservationDepth: Int = 0
 
-    private let sampleQueue = DispatchQueue(label: "dev.plumepilot.screen-capture", qos: .userInteractive)
-    private let encodeQueue = DispatchQueue(label: "dev.plumepilot.screen-encode", qos: .userInitiated)
+    private let sampleQueue = DispatchQueue(label: "dev.slimskydive.screen-capture", qos: .userInteractive)
+    private let encodeQueue = DispatchQueue(label: "dev.slimskydive.screen-encode", qos: .userInitiated)
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private var scStream: SCStream?
     private var encodingInFlight = false
@@ -130,12 +130,12 @@ final class PrimaryScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @un
     /// Starts continuous 30fps capture of `CGMainDisplayID()`, emitting frames immediately on material visual change.
     func start() async throws -> AsyncStream<LiveScreenFrame> {
         guard CGPreflightScreenCaptureAccess() else {
-            throw PlumeError("尚未获得屏幕录制权限，请在设置中授权后重试。")
+            throw SlimSkydiveError("尚未获得屏幕录制权限，请在设置中授权后重试。")
         }
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let mainID = CGMainDisplayID()
         guard let scDisplay = shareable.displays.first(where: { $0.displayID == mainID }) else {
-            throw PlumeError("未找到主显示器 (CGMainDisplayID)。")
+            throw SlimSkydiveError("未找到主显示器 (CGMainDisplayID)。")
         }
 
         let ownPID = getpid()

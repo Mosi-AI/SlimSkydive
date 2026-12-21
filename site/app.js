@@ -87,7 +87,7 @@ const I18N = {
     "nav.download": "v0.9.0",
     "hero.badge": "v0.9.0 · macOS 14+ · Swift 6 Strict Concurrency · MIT License",
     "hero.title": "A native real-time desktop co-pilot built on OS and visual invariants.",
-    "hero.subtitle": "PlumePilot listens continuously, observes the Mac primary display at 30 fps, fuses Accessibility trees with on-device Apple Neural Engine vision, tracks dynamic canvas motion via Lucas-Kanade optical flow, and yields to user speech or mouse takeover in 0 ms — with zero app-specific hacks.",
+    "hero.subtitle": "SlimSkydive listens continuously, observes the Mac primary display at 30 fps, fuses Accessibility trees with on-device Apple Neural Engine vision, tracks dynamic canvas motion via Lucas-Kanade optical flow, and yields to user speech or mouse takeover in 0 ms — with zero app-specific hacks.",
     "hero.ctaDemos": "Watch 1080p Demos",
     "hero.ctaDownload": "Download Release (v0.9.0)",
     "hero.ctaSource": "Source on GitHub",
@@ -106,7 +106,7 @@ const I18N = {
     "p.p2t": "Primary-Display Invariant",
     "p.p2d": "Capture and synthetic input stay strictly inside CGMainDisplayID; secondary screens remain untouched.",
     "p.p3t": "Monotonic Frozen Core",
-    "p.p3d": "AppKit-free PlumeCore is verified by 101 headless FROZEN-A~X regression checks on every release.",
+    "p.p3d": "AppKit-free SlimSkydiveCore is verified by 101 headless FROZEN-A~X regression checks on every release.",
     "hl.c1t": "30 fps Optical-Flow Tracking",
     "hl.c1d": "30s / 560 changed-frame zero-copy CoW buffer, causal watermarks (causalEpisodeFloorMs), per-X-band 2×2 regularized Lucas-Kanade flow separating vertical lifts from lateral/arc swaps, and resting-frame ±18px re-anchoring.",
     "hl.c2t": "Memory-Native Multi-Turn Loop",
@@ -121,7 +121,7 @@ const I18N = {
     "hl.c6d": "Hard-blocks unverified blind clicks on automated watch turns. Single-round requests stop after 1 win/loss; explicit \"watch\": true or the HUD toggle triggers 0 ms AUTO_REARM. Dynamic cycles call resetLoopHistoryForNewObservedCycle() to prevent false LOOP_GUARD trips.",
     "arch.eyebrow": "System Architecture",
     "arch.title": "High-level closed loop and 4-layer pipeline",
-    "arch.subtitle": "Pure domain logic (PlumeCore) stays completely decoupled from macOS runtime services (PlumePilot).",
+    "arch.subtitle": "Pure domain logic (SlimSkydiveCore) stays completely decoupled from macOS runtime services (SlimSkydive).",
     "arch.hlLabel": "High-Level Closed Loop",
     "arch.hlUser": "User",
     "arch.hlUserSub": "Voice / Mouse / Double Esc",
@@ -204,7 +204,7 @@ const I18N = {
     "nav.download": "v0.9.0",
     "hero.badge": "v0.9.0 · macOS 14+ · Swift 6 严格并发 · MIT 协议",
     "hero.title": "建立在操作系统与视觉不变量之上的原生实时桌面协作助手。",
-    "hero.subtitle": "PlumePilot 持续聆听语音、以 30 fps 观测 Mac 主屏、融合系统无障碍树与端侧 Apple Neural Engine 视觉、通过 Lucas-Kanade 光流追踪高速画布变化，并在 0 ms 内响应开口打断或鼠标接管 —— 全程零应用特判。",
+    "hero.subtitle": "SlimSkydive 持续聆听语音、以 30 fps 观测 Mac 主屏、融合系统无障碍树与端侧 Apple Neural Engine 视觉、通过 Lucas-Kanade 光流追踪高速画布变化，并在 0 ms 内响应开口打断或鼠标接管 —— 全程零应用特判。",
     "hero.ctaDemos": "观看 1080p 演示",
     "hero.ctaDownload": "下载 Release (v0.9.0)",
     "hero.ctaSource": "GitHub 源码",
@@ -223,7 +223,7 @@ const I18N = {
     "p.p2t": "主屏隔离不变量",
     "p.p2d": "采集与合成输入严格限制在 CGMainDisplayID 主屏内，绝不误触副屏。",
     "p.p3t": "单调冻结核心",
-    "p.p3d": "零 AppKit 依赖的 PlumeCore 由 101 项无 GUI 的 FROZEN-A~X 回归检查守护。",
+    "p.p3d": "零 AppKit 依赖的 SlimSkydiveCore 由 101 项无 GUI 的 FROZEN-A~X 回归检查守护。",
     "hl.c1t": "30 fps 光流时序追踪",
     "hl.c1d": "30s / 560 变化帧零拷贝 CoW 缓冲与因果水位线（causalEpisodeFloorMs），按 X 分带 2×2 正则化 Lucas-Kanade 光流区分纯纵向抬升与横向/弧线交换，配合清洁静置帧 ±18px 重锚定。",
     "hl.c2t": "真实多轮 messages[] 记忆",
@@ -238,7 +238,7 @@ const I18N = {
     "hl.c6d": "自动观测轮次硬拦截未获追踪确认的盲点误点击；单局任务默认赢/输 1 次即停，显式 \"watch\": true 或开启 HUD 连续模式时触发 0 ms AUTO_REARM；动态周期后调用 resetLoopHistoryForNewObservedCycle() 消除误触 LOOP_GUARD。",
     "arch.eyebrow": "系统架构",
     "arch.title": "高层闭环与 4 层原生管线",
-    "arch.subtitle": "纯逻辑核心（PlumeCore）与 macOS 运行时服务（PlumePilot）完全解耦。",
+    "arch.subtitle": "纯逻辑核心（SlimSkydiveCore）与 macOS 运行时服务（SlimSkydive）完全解耦。",
     "arch.hlLabel": "高层闭环总览（High-Level）",
     "arch.hlUser": "用户",
     "arch.hlUserSub": "语音 / 键鼠 / 双击 Esc",
@@ -316,7 +316,7 @@ const I18N = {
 
 let currentLang = (() => {
   try {
-    const saved = localStorage.getItem("plumepilot-lang");
+    const saved = localStorage.getItem("slimskydive-lang");
     if (saved === "en" || saved === "zh") return saved;
   } catch (_) {}
   return (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
@@ -374,7 +374,7 @@ function selectDemo(id, autoplay) {
 function applyLanguage(lang) {
   currentLang = lang;
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-  try { localStorage.setItem("plumepilot-lang", lang); } catch (_) {}
+  try { localStorage.setItem("slimskydive-lang", lang); } catch (_) {}
 
   document.querySelectorAll(".lang-opt").forEach((el) => {
     el.classList.toggle("active", el.dataset.lang === lang);

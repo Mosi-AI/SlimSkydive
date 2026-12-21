@@ -1,6 +1,6 @@
 import AppKit
 import CoreGraphics
-import PlumeCore
+import SlimSkydiveCore
 
 /// Authoritative geometry helper for the Mac Primary Display (`CGMainDisplayID`).
 enum PrimaryScreen {

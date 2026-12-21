@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 
 func runChecks() async throws {
     var passedCount = 0
@@ -567,7 +567,7 @@ func runChecks() async throws {
         )
         let ledgerPrompt = try PromptBuilder.buildTurnPrompt(
             timeline: ConversationTimeline(),
-            activeGoal: "先帮我打开 Safari，然后搜索 PlumePilot",
+            activeGoal: "先帮我打开 Safari，然后搜索 SlimSkydive",
             committedPrefix: prefixLedger,
             uiContext: nil,
             frameID: 88,
@@ -578,7 +578,7 @@ func runChecks() async throws {
             "PromptBuilder renders CommittedCoSpeechPrefix as a clean structured section without mutating activeGoal",
             ledgerPrompt.contains("=== COMMITTED CO-SPEECH PREFIX")
                 && ledgerPrompt.contains("打开应用「Safari」")
-                && ledgerPrompt.contains("先帮我打开 Safari，然后搜索 PlumePilot\n")
+                && ledgerPrompt.contains("先帮我打开 Safari，然后搜索 SlimSkydive\n")
         )
 
         // Native `invoke_menu` parsing, `appMenus` context summary & menu safety guardrails

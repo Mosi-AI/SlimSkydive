@@ -1,12 +1,12 @@
 import Foundation
-import PlumeCore
+import SlimSkydiveCore
 import Security
 
 enum KeychainSecrets {
     private static func baseQuery(_ provider: ProviderKind) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "dev.plumepilot.vision",
+            kSecAttrService as String: "dev.slimskydive.vision",
             kSecAttrAccount as String: provider.rawValue,
         ]
     }
@@ -29,7 +29,7 @@ enum KeychainSecrets {
             }
         }
         guard status == errSecSuccess || (key.isEmpty && status == errSecItemNotFound) else {
-            throw PlumeError("系统钥匙串写入失败（状态码 \(status)）。")
+            throw SlimSkydiveError("系统钥匙串写入失败（状态码 \(status)）。")
         }
     }
 
@@ -47,7 +47,7 @@ enum KeychainSecrets {
         if let envKey = readFromEnvironmentOrDotEnv(for: provider) {
             return envKey
         }
-        throw PlumeError("请先在「设置」中填入 \(provider.rawValue) 的 API Key，或写入 ~/.env (\(provider.envKeyName ?? "API_KEY"))。")
+        throw SlimSkydiveError("请先在「设置」中填入 \(provider.rawValue) 的 API Key，或写入 ~/.env (\(provider.envKeyName ?? "API_KEY"))。")
     }
 
     static func hasKey(_ provider: ProviderKind) -> Bool {
@@ -182,7 +182,7 @@ actor ModelRouter: PlannerService {
             return try await codexServer.complete(request, onPartialText: onPartialText)
         case .openAI:
             guard !openAISocketInFlight else {
-                throw PlumeError("上一轮 OpenAI WebSocket 请求尚未结束，请稍候。")
+                throw SlimSkydiveError("上一轮 OpenAI WebSocket 请求尚未结束，请稍候。")
             }
             openAISocketInFlight = true
             defer { openAISocketInFlight = false }
@@ -227,7 +227,7 @@ actor ModelRouter: PlannerService {
         guard let schemaData = query.jsonSchema.data(using: .utf8),
             let schemaObj = try JSONSerialization.jsonObject(with: schemaData) as? [String: Any]
         else {
-            throw PlumeError("动作 JSON Schema 解析失败。")
+            throw SlimSkydiveError("动作 JSON Schema 解析失败。")
         }
 
         var content: [[String: Any]] = [["type": "input_text", "text": query.turnPrompt]]
@@ -284,7 +284,7 @@ actor ModelRouter: PlannerService {
                     switch try await ws.receive() {
                     case .data(let d): packet = d
                     case .string(let s): packet = Data(s.utf8)
-                    @unknown default: throw PlumeError("未知的 WebSocket 消息帧。")
+                    @unknown default: throw SlimSkydiveError("未知的 WebSocket 消息帧。")
                     }
                     guard let event = try JSONSerialization.jsonObject(with: packet) as? [String: Any],
                         let type = event["type"] as? String
@@ -302,13 +302,13 @@ actor ModelRouter: PlannerService {
                         let respID = responseObj["id"] as? String
                         let full = Self.extractOpenAIOutputText(from: responseObj) ?? streamed
                         guard !full.isEmpty else {
-                            throw PlumeError("OpenAI 返回内容为空。")
+                            throw SlimSkydiveError("OpenAI 返回内容为空。")
                         }
                         return (full, respID)
                     case "response.failed", "response.incomplete", "error", "response.cancelled":
                         let errMsg = ((event["error"] as? [String: Any])?["message"] as? String)
                             ?? "OpenAI Responses 请求未完成，请检查模型名称与额度。"
-                        throw PlumeError(errMsg)
+                        throw SlimSkydiveError(errMsg)
                     default:
                         continue
                     }
@@ -397,7 +397,7 @@ actor ModelRouter: PlannerService {
             let content = root["content"] as? [[String: Any]],
             let text = content.first(where: { $0["type"] as? String == "text" })?["text"] as? String
         else {
-            throw PlumeError("无法解析 Anthropic 返回内容。")
+            throw SlimSkydiveError("无法解析 Anthropic 返回内容。")
         }
         return text
     }
@@ -407,7 +407,7 @@ actor ModelRouter: PlannerService {
     private func completeGemini(_ query: PlannerRequest) async throws -> String {
         let apiKey = try KeychainSecrets.read(.gemini)
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(query.model):generateContent") else {
-            throw PlumeError("Gemini 模型名称格式无效。")
+            throw SlimSkydiveError("Gemini 模型名称格式无效。")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -457,7 +457,7 @@ actor ModelRouter: PlannerService {
             let content = first["content"] as? [String: Any],
             let text = (content["parts"] as? [[String: Any]])?.last?["text"] as? String
         else {
-            throw PlumeError("无法解析 Gemini 返回内容。")
+            throw SlimSkydiveError("无法解析 Gemini 返回内容。")
         }
         return text
     }
@@ -487,7 +487,7 @@ actor ModelRouter: PlannerService {
         guard let url = URL(string: base + "/chat/completions"),
             let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
         else {
-            throw PlumeError("DeepSeek Base URL 无效。")
+            throw SlimSkydiveError("DeepSeek Base URL 无效。")
         }
 
         // Text-first prefix ordering (`[System] + [Invariant UI Scene Text] -> [Dynamic Image LAST]`):
@@ -572,7 +572,7 @@ actor ModelRouter: PlannerService {
             // Re-warm TLS/HTTP2 tunnel asynchronously after mid-stream cancellation (prevents proxy RST_STREAM cold-reconnect spike on next turn)
             Task { await self.prewarmHTTPSConnection(for: .deepSeek, baseURL: base) }
             throw CancellationError()
-        } catch let err as PlumeError where query.effort != .none && err.message.contains("返回内容为空") {
+        } catch let err as SlimSkydiveError where query.effort != .none && err.message.contains("返回内容为空") {
             // DeepSeek V4.1 Flash with `reasoning_effort` + `response_format: json_object` occasionally emits whitespace-only `content`
             // (e.g. `Turn #2` `[+111708ms]`). Retry once cleanly with `thinking: disabled` (`.none`, ~400ms)!
             return try await streamChatCompletionsSSE(
@@ -580,7 +580,7 @@ actor ModelRouter: PlannerService {
                 providerLabel: "DeepSeek",
                 onPartialText: onPartialText
             )
-        } catch let err as PlumeError where err.message.contains("HTTP 400")
+        } catch let err as SlimSkydiveError where err.message.contains("HTTP 400")
             && (err.message.contains("thinking") || err.message.contains("reasoning_effort"))
         {
             return try await streamChatCompletionsSSE(
@@ -603,7 +603,7 @@ actor ModelRouter: PlannerService {
         guard let url = URL(string: base + "/chat/completions"),
             let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
         else {
-            throw PlumeError("OpenAI 兼容接口 Base URL 无效。")
+            throw SlimSkydiveError("OpenAI 兼容接口 Base URL 无效。")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -674,7 +674,7 @@ actor ModelRouter: PlannerService {
     ) async throws -> String {
         let (bytes, resp) = try await urlSession.bytes(for: request)
         guard let http = resp as? HTTPURLResponse else {
-            throw PlumeError("\(providerLabel) 网络响应异常。")
+            throw SlimSkydiveError("\(providerLabel) 网络响应异常。")
         }
         if !(200..<300).contains(http.statusCode) {
             var errorBody = ""
@@ -691,7 +691,7 @@ actor ModelRouter: PlannerService {
                 detail = msg
             }
             let suffix = detail.isEmpty ? "请检查模型名称、API Key 与网络。" : String(detail.prefix(240))
-            throw PlumeError("\(providerLabel) 请求失败（HTTP \(http.statusCode)）：\(suffix)")
+            throw SlimSkydiveError("\(providerLabel) 请求失败（HTTP \(http.statusCode)）：\(suffix)")
         }
 
         var accumulatedContent = ""
@@ -791,7 +791,7 @@ actor ModelRouter: PlannerService {
             return text
         }
 
-        throw PlumeError("\(providerLabel) 返回内容为空。")
+        throw SlimSkydiveError("\(providerLabel) 返回内容为空。")
     }
 
     // MARK: - Local Ollama
@@ -800,7 +800,7 @@ actor ModelRouter: PlannerService {
         let base = (query.baseURL.isEmpty ? ProviderKind.ollama.defaultBaseURL : query.baseURL)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: base + "/api/chat") else {
-            throw PlumeError("Ollama 地址无效。")
+            throw SlimSkydiveError("Ollama 地址无效。")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -848,17 +848,17 @@ actor ModelRouter: PlannerService {
             let message = root["message"] as? [String: Any],
             let text = message["content"] as? String
         else {
-            throw PlumeError("无法解析 Ollama 返回内容。")
+            throw SlimSkydiveError("无法解析 Ollama 返回内容。")
         }
         return text
     }
 
     private static func verifyHTTP200(_ response: URLResponse, data: Data, provider: String) throws {
         guard let http = response as? HTTPURLResponse else {
-            throw PlumeError("\(provider) 网络响应异常。")
+            throw SlimSkydiveError("\(provider) 网络响应异常。")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw PlumeError("\(provider) 请求失败（HTTP \(http.statusCode)），请检查模型名称、API Key 与网络。")
+            throw SlimSkydiveError("\(provider) 请求失败（HTTP \(http.statusCode)），请检查模型名称、API Key 与网络。")
         }
     }
 }

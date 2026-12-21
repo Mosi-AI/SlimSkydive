@@ -4,10 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#ffffff" />
-  <title>PlumePilot — Technical Overview &amp; Live Demos</title>
+  <title>SlimSkydive — Technical Overview &amp; Live Demos</title>
   <meta name="description" content="Native Swift 6 real-time desktop co-pilot for macOS. Primary-display isolated, sub-second closed loop, zero app-specific hacks." />
   <link rel="icon" type="image/png" href="assets/logo.png" />
-  <meta property="og:title" content="PlumePilot — Native macOS Real-Time Desktop Co-Pilot" />
+  <meta property="og:title" content="SlimSkydive — Native macOS Real-Time Desktop Co-Pilot" />
   <meta property="og:description" content="Technical overview, architecture, measured latency breakdown, and unedited 1080p 60fps demos." />
   <meta property="og:image" content="assets/debug-panel.jpg" />
   <link rel="stylesheet" href="styles.css" />
@@ -16,8 +16,8 @@
   <header class="navbar" id="top">
     <div class="container nav-inner">
       <a class="brand" href="#top">
-        <img src="assets/logo.png" alt="PlumePilot" width="24" height="24" />
-        <span>PlumePilot</span>
+        <img src="assets/logo.png" alt="SlimSkydive" width="24" height="24" />
+        <span>SlimSkydive</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#demos" data-i18n="nav.demos">Demos</a>
@@ -45,7 +45,7 @@
       </div>
       <h1 data-i18n="hero.title">A native real-time desktop co-pilot built on OS and visual invariants.</h1>
       <p class="hero-sub" data-i18n="hero.subtitle">
-        PlumePilot listens continuously, observes the Mac primary display at 30 fps, fuses Accessibility trees with on-device Apple Neural Engine vision, tracks dynamic canvas motion via Lucas-Kanade optical flow, and yields to user speech or mouse takeover in 0 ms — with zero app-specific hacks.
+        SlimSkydive listens continuously, observes the Mac primary display at 30 fps, fuses Accessibility trees with on-device Apple Neural Engine vision, tracks dynamic canvas motion via Lucas-Kanade optical flow, and yields to user speech or mouse takeover in 0 ms — with zero app-specific hacks.
       </p>
       <div class="hero-cta">
         <a class="btn btn-primary btn-lg" href="#demos" data-i18n="hero.ctaDemos">Watch 1080p Demos</a>
@@ -121,7 +121,7 @@
         </div>
         <div class="principle">
           <h3 data-i18n="p.p3t">Monotonic Frozen Core</h3>
-          <p data-i18n="p.p3d">AppKit-free PlumeCore is verified by 101 headless FROZEN-A~X regression checks on every release.</p>
+          <p data-i18n="p.p3d">AppKit-free SlimSkydiveCore is verified by 101 headless FROZEN-A~X regression checks on every release.</p>
         </div>
       </div>
 
@@ -164,7 +164,7 @@
       <div class="section-head">
         <p class="eyebrow" data-i18n="arch.eyebrow">System Architecture</p>
         <h2 data-i18n="arch.title">High-level closed loop and 4-layer pipeline</h2>
-        <p data-i18n="arch.subtitle">Pure domain logic (PlumeCore) stays completely decoupled from macOS runtime services (PlumePilot).</p>
+        <p data-i18n="arch.subtitle">Pure domain logic (SlimSkydiveCore) stays completely decoupled from macOS runtime services (SlimSkydive).</p>
       </div>
 
       <div class="arch-high">
@@ -340,17 +340,17 @@
       </div>
 
       <figure class="figure-capsule">
-        <img class="zoomable" src="assets/dynamic-capsule.png" alt="PlumePilot Dynamic Capsule" loading="lazy" />
+        <img class="zoomable" src="assets/dynamic-capsule.png" alt="SlimSkydive Dynamic Capsule" loading="lazy" />
         <figcaption data-i18n="ui.fig1"><strong>Figure 1 — Dynamic Capsule (436×40pt).</strong> Collapses to a single top pill during live voice sessions and passes mouse clicks through while acting.</figcaption>
       </figure>
 
       <div class="ui-grid">
         <figure class="figure-card">
-          <img class="zoomable" src="assets/hud-panel.jpg" alt="PlumePilot Floating Control Bar" loading="lazy" />
+          <img class="zoomable" src="assets/hud-panel.jpg" alt="SlimSkydive Floating Control Bar" loading="lazy" />
           <figcaption data-i18n="ui.fig2"><strong>Figure 2 — Floating Control Bar.</strong> Steady non-full-duplex default, explicit experimental duplex toggle, mode selector, and primary-display status.</figcaption>
         </figure>
         <figure class="figure-card">
-          <img class="zoomable" src="assets/debug-panel.jpg" alt="PlumePilot Trace and Latency Inspector" loading="lazy" />
+          <img class="zoomable" src="assets/debug-panel.jpg" alt="SlimSkydive Trace and Latency Inspector" loading="lazy" />
           <figcaption data-i18n="ui.fig3"><strong>Figure 3 — Trace &amp; Latency Inspector (⌘D).</strong> Per-stage timing waterfall, SoM input frame preview, prompt log, and raw SSE output.</figcaption>
         </figure>
       </div>
@@ -368,21 +368,21 @@
         <div class="code-card">
           <div class="code-head">
             <span data-i18n="qs.c1Title">Prebuilt Release (v0.9.0)</span>
-            <button class="copy-btn" type="button" data-copy="xattr -cr /Applications/PlumePilot.app && open /Applications/PlumePilot.app --args --debug" data-i18n="qs.copy">Copy</button>
+            <button class="copy-btn" type="button" data-copy="xattr -cr /Applications/SlimSkydive.app && open /Applications/SlimSkydive.app --args --debug" data-i18n="qs.copy">Copy</button>
           </div>
-          <pre><code>xattr -cr /Applications/PlumePilot.app
-open /Applications/PlumePilot.app --args --debug</code></pre>
+          <pre><code>xattr -cr /Applications/SlimSkydive.app
+open /Applications/SlimSkydive.app --args --debug</code></pre>
           <p class="code-note" data-i18n="qs.c1Note">CI artifacts are ad-hoc signed; clear quarantine before first launch.</p>
         </div>
 
         <div class="code-card">
           <div class="code-head">
             <span data-i18n="qs.c2Title">Build &amp; Verify from Source</span>
-            <button class="copy-btn" type="button" data-copy="git clone https://github.com/Mosi-AI/SlimSkydive.git && cd SlimSkydive && swift run -c release PlumeChecks && ./scripts/build-app.sh" data-i18n="qs.copy">Copy</button>
+            <button class="copy-btn" type="button" data-copy="git clone https://github.com/Mosi-AI/SlimSkydive.git && cd SlimSkydive && swift run -c release SlimSkydiveChecks && ./scripts/build-app.sh" data-i18n="qs.copy">Copy</button>
           </div>
           <pre><code>git clone https://github.com/Mosi-AI/SlimSkydive.git
 cd SlimSkydive
-swift run -c release PlumeChecks
+swift run -c release SlimSkydiveChecks
 ./scripts/build-app.sh</code></pre>
           <p class="code-note" data-i18n="qs.c2Note">Supports DeepSeek, Codex, OpenAI WS, Claude, Gemini, Ollama, and OpenAI-compatible APIs.</p>
         </div>
@@ -399,8 +399,8 @@ swift run -c release PlumeChecks
 
   <footer class="footer container">
     <div class="footer-left">
-      <img src="assets/logo.png" alt="PlumePilot" width="20" height="20" />
-      <span>PlumePilot · MIT License</span>
+      <img src="assets/logo.png" alt="SlimSkydive" width="20" height="20" />
+      <span>SlimSkydive · MIT License</span>
     </div>
     <div class="footer-links">
       <a href="https://github.com/Mosi-AI/SlimSkydive" target="_blank" rel="noreferrer">GitHub</a>

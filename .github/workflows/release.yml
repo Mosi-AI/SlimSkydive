@@ -33,10 +33,10 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Run PlumeChecks architecture & safety regression suite
-        run: swift run -c release PlumeChecks
+      - name: Run SlimSkydiveChecks architecture & safety regression suite
+        run: swift run -c release SlimSkydiveChecks
 
-      - name: Build signed Release PlumePilot.app bundle
+      - name: Build signed Release SlimSkydive.app bundle
         run: ./scripts/build-app.sh
 
       - name: Package .zip, .dmg, SHA-256 & Release Notes
@@ -48,20 +48,20 @@ jobs:
           ARCH="$(uname -m)"
 
           # Ensure Info.plist version matches the release tag and re-verify ad-hoc code signature
-          plutil -replace CFBundleShortVersionString -string "${VERSION}" dist/PlumePilot.app/Contents/Info.plist
-          codesign --force --sign - --timestamp=none dist/PlumePilot.app
-          codesign --verify --strict dist/PlumePilot.app
+          plutil -replace CFBundleShortVersionString -string "${VERSION}" dist/SlimSkydive.app/Contents/Info.plist
+          codesign --force --sign - --timestamp=none dist/SlimSkydive.app
+          codesign --verify --strict dist/SlimSkydive.app
 
-          ZIP_NAME="PlumePilot-${TAG}-macOS-${ARCH}.zip"
-          DMG_NAME="PlumePilot-${TAG}-macOS-${ARCH}.dmg"
-          SUM_NAME="PlumePilot-${TAG}-SHA256SUMS.txt"
+          ZIP_NAME="SlimSkydive-${TAG}-macOS-${ARCH}.zip"
+          DMG_NAME="SlimSkydive-${TAG}-macOS-${ARCH}.dmg"
+          SUM_NAME="SlimSkydive-${TAG}-SHA256SUMS.txt"
 
-          ditto -c -k --sequesterRsrc --keepParent dist/PlumePilot.app "dist/${ZIP_NAME}"
+          ditto -c -k --sequesterRsrc --keepParent dist/SlimSkydive.app "dist/${ZIP_NAME}"
 
           DMG_STAGE="$(mktemp -d)"
-          cp -R dist/PlumePilot.app "${DMG_STAGE}/PlumePilot.app"
+          cp -R dist/SlimSkydive.app "${DMG_STAGE}/SlimSkydive.app"
           ln -s /Applications "${DMG_STAGE}/Applications"
-          hdiutil create -volname "PlumePilot ${TAG}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "dist/${DMG_NAME}"
+          hdiutil create -volname "SlimSkydive ${TAG}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "dist/${DMG_NAME}"
           rm -rf "${DMG_STAGE}"
 
           (cd dist && shasum -a 256 "${ZIP_NAME}" "${DMG_NAME}" > "${SUM_NAME}")
@@ -78,13 +78,13 @@ jobs:
             echo ""
             echo '```bash'
             echo "# 解压到独立版本目录（便于与其它版本并列对比，互不覆盖）"
-            echo "mkdir -p ~/Downloads/PlumePilot-${TAG}"
-            echo "ditto -x -k ~/Downloads/${ZIP_NAME} ~/Downloads/PlumePilot-${TAG}"
-            echo "xattr -cr ~/Downloads/PlumePilot-${TAG}/PlumePilot.app"
+            echo "mkdir -p ~/Downloads/SlimSkydive-${TAG}"
+            echo "ditto -x -k ~/Downloads/${ZIP_NAME} ~/Downloads/SlimSkydive-${TAG}"
+            echo "xattr -cr ~/Downloads/SlimSkydive-${TAG}/SlimSkydive.app"
             echo ""
             echo "# 启动（附加 --debug 可同时开启全链路耗时与模型输入/返回监控面板）"
-            echo "# 注：对比两个版本时请先退出正在运行的另一版 PlumePilot（菜单栏图标 → 退出，或 pkill -x PlumePilot）"
-            echo "open -n ~/Downloads/PlumePilot-${TAG}/PlumePilot.app --args --debug"
+            echo "# 注：对比两个版本时请先退出正在运行的另一版 SlimSkydive（菜单栏图标 → 退出，或 pkill -x SlimSkydive）"
+            echo "open -n ~/Downloads/SlimSkydive-${TAG}/SlimSkydive.app --args --debug"
             echo '```'
             echo ""
             echo "### SHA-256 Checksums"
@@ -97,10 +97,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: "PlumePilot ${{ github.ref_name }}"
+          name: "SlimSkydive ${{ github.ref_name }}"
           body_path: dist/RELEASE_NOTES.md
           generate_release_notes: true
           files: |
-            dist/PlumePilot-${{ github.ref_name }}-macOS-*.zip
-            dist/PlumePilot-${{ github.ref_name }}-macOS-*.dmg
-            dist/PlumePilot-${{ github.ref_name }}-SHA256SUMS.txt
+            dist/SlimSkydive-${{ github.ref_name }}-macOS-*.zip
+            dist/SlimSkydive-${{ github.ref_name }}-macOS-*.dmg
+            dist/SlimSkydive-${{ github.ref_name }}-SHA256SUMS.txt
