@@ -431,6 +431,475 @@ body {
   grid-column: 1 / -1;
 }
 
+.tech-meta {
+  display: inline-block;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  border-radius: 3px;
+  padding: 2px 7px;
+  letter-spacing: 0.01em;
+}
+
+/* Blueprint drafting grid surface */
+.hero-tech-bar {
+  margin-top: 22px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background:
+    radial-gradient(rgba(17, 19, 21, 0.07) 1px, transparent 1px),
+    var(--surface);
+  background-size: 12px 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+
+.hero-tech-bar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hero-tech-bar span::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Three-panel technical mechanisms schematic */
+.mech-strip {
+  margin: 0 0 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 16px;
+  background:
+    radial-gradient(rgba(17, 19, 21, 0.065) 1px, transparent 1px),
+    #fbfcfb;
+  background-size: 14px 14px;
+}
+
+.mech-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.mech-svg .svg-panel {
+  fill: #ffffff;
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.mech-svg .svg-title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  fill: var(--ink);
+  letter-spacing: 0.02em;
+}
+
+.mech-svg .svg-cap {
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  fill: var(--muted);
+}
+
+.mech-svg .svg-accent {
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  font-weight: 600;
+  fill: var(--accent);
+}
+
+.mech-svg .svg-rose {
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  font-weight: 600;
+  fill: #be185d;
+}
+
+/* Interactive Architecture Blueprint */
+.arch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.layer-btn {
+  appearance: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.layer-btn:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.layer-btn.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #ffffff;
+}
+
+.blueprint-frame {
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 16px 14px 12px;
+  background:
+    radial-gradient(rgba(17, 19, 21, 0.065) 1px, transparent 1px),
+    #fbfcfb;
+  background-size: 14px 14px;
+  overflow-x: auto;
+  margin-bottom: 14px;
+}
+
+.arch-svg {
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+  display: block;
+}
+
+.arch-node {
+  cursor: pointer;
+  transition: opacity 0.18s ease;
+}
+
+.arch-svg.has-filter .arch-node {
+  opacity: 0.28;
+}
+
+.arch-svg.has-filter .arch-node.is-active {
+  opacity: 1;
+}
+
+.arch-node rect.node-box {
+  fill: #ffffff;
+  stroke: var(--line-strong);
+  stroke-width: 1.25;
+  transition: stroke 0.15s ease, fill 0.15s ease;
+}
+
+.arch-node.node-accent rect.node-box {
+  stroke: var(--accent);
+}
+
+.arch-node.is-active rect.node-box {
+  stroke: var(--accent);
+  stroke-width: 2;
+  fill: #f3fbf9;
+}
+
+.arch-svg .bp-zone-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--muted);
+  letter-spacing: 0.05em;
+}
+
+.arch-svg .bp-zone-accent {
+  fill: var(--accent);
+}
+
+.arch-svg .bp-node-title {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  fill: var(--ink);
+}
+
+.arch-svg .bp-node-sub {
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  fill: var(--muted);
+}
+
+.arch-svg .bp-edge {
+  font-family: var(--font-mono);
+  font-size: 9.4px;
+  fill: var(--ink-2);
+}
+
+.arch-svg .bp-bus {
+  font-family: var(--font-mono);
+  font-size: 9.4px;
+  font-weight: 600;
+  fill: #b91c1c;
+}
+
+.arch-detail-bar {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+
+.arch-detail-bar strong {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  margin-right: 8px;
+}
+
+.arch-table tr.is-active td {
+  background: var(--accent-soft);
+}
+
+.arch-table tbody tr {
+  cursor: pointer;
+}
+
+/* Parallel Critical-Path Gantt Timeline */
+.gantt-card {
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: #ffffff;
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+
+.gantt-head {
+  display: grid;
+  grid-template-columns: 196px 1fr 104px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.gantt-axis {
+  position: relative;
+  height: 16px;
+}
+
+.gantt-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.gantt-axis span.axis-zero {
+  color: var(--accent);
+}
+
+.gantt-row {
+  display: grid;
+  grid-template-columns: 196px 1fr 104px;
+  align-items: center;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+
+.gantt-row:last-child {
+  border-bottom: none;
+}
+
+.gantt-row.total-gantt {
+  background: var(--surface);
+}
+
+.gantt-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.gantt-name small {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.gantt-lane {
+  position: relative;
+  height: 24px;
+  background:
+    linear-gradient(to right, var(--line) 1px, transparent 1px) 0 0 / 25% 100%,
+    var(--surface);
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+
+.gantt-zero {
+  position: absolute;
+  top: -11px;
+  bottom: -11px;
+  left: 35%;
+  width: 0;
+  border-left: 1.5px dashed var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.gantt-bar {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.gantt-bar.bar-speaking {
+  background: repeating-linear-gradient(
+    -45deg,
+    #e9ece9,
+    #e9ece9 4px,
+    #f6f7f6 4px,
+    #f6f7f6 8px
+  );
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+}
+
+.gantt-bar.bar-prewarm {
+  background: rgba(15, 118, 110, 0.14);
+  border: 1px dashed var(--accent);
+  color: var(--accent);
+}
+
+.gantt-bar.bar-settle {
+  background: #334155;
+  color: #ffffff;
+}
+
+.gantt-bar.bar-model {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.gantt-bar.bar-model-split {
+  display: grid;
+  grid-template-columns: 72% 28%;
+  padding: 0;
+}
+
+.gantt-bar.bar-model-split .seg-ttft {
+  height: 100%;
+  background: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gantt-bar.bar-model-split .seg-gen {
+  height: 100%;
+  background: #115e59;
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gantt-bar.bar-exec {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.gantt-bar.bar-total {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.gantt-val {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.gantt-val.accent {
+  color: var(--accent);
+}
+
+.gantt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gantt-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-dot {
+  width: 12px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.lg-prewarm {
+  background: rgba(15, 118, 110, 0.14);
+  border: 1px dashed var(--accent);
+}
+
+.lg-model { background: var(--accent); }
+.lg-stream { background: #115e59; }
+.lg-exec { background: var(--ink); }
+
+@media (max-width: 720px) {
+  .gantt-head, .gantt-row {
+    grid-template-columns: 1fr 82px;
+  }
+  .gantt-lane, .gantt-axis {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .gantt-row { gap: 6px 10px; }
+}
+
 .tech-num {
   font-family: var(--font-mono);
   font-size: 11.5px;

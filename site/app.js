@@ -77,25 +77,52 @@ const DEMOS = [
   }
 ];
 
+const LAYER_DETAILS = {
+  all: {
+    en: ["ALL LAYERS", "Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 101 headless checks), decoupled from macOS runtime services in SlimSkydive."],
+    zh: ["全部层级", "纯领域逻辑收敛在零 UI 依赖的 SlimSkydiveCore（由 101 项无界面检查守住），与 SlimSkydive 中的 macOS 运行时完全解耦。"]
+  },
+  "1": {
+    en: ["01 · INPUT & ISOLATION", "Streaming microphone capture with screen-context grounding; low-overhead primary-display frame stream excluding the assistant's own overlays; OS-level tagging separates physical input from synthetic actions so stops and takeover work locally at 0 ms."],
+    zh: ["01 · 输入与隔离", "流式麦克风拾音配合屏幕语境消歧；低开销主屏采集并在合成层剔除助手自身窗口；系统级标识区分物理输入与合成事件，急停与接管在本地 0 ms 生效。"]
+  },
+  "2": {
+    en: ["02 · PERCEPTION & MOTION", "WindowServer Z-order occlusion clips Accessibility elements to their largest unobstructed clickable surface; sparse or canvas UIs run parallel on-device OCR; continuous local motion tracking watches fast swaps and marks the previous click's real landing spot in the next frame."],
+    zh: ["02 · 感知与运动", "结合 WindowServer 真实遮挡裁剪出无障碍控件的最大可点区域；稀疏与画布界面并行跑端侧 OCR；端侧连续运动追踪跟完高速变化，并在下一帧标出上一拍点击的真实落点。"]
+  },
+  "3": {
+    en: ["03 · MEMORY & PLANNING", "Genuine multi-turn session retains only the immediately preceding turn as a compact visual anchor, separating read-only inspection from world-mutating actions with receipts and structured UI diffs. Routes uniformly across DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible APIs, and local Ollama."],
+    zh: ["03 · 记忆与规划", "多轮会话仅保留紧邻上一轮的轻量画面作为参照，区分只读观察与界面操作并回传动作回执及结构化 UI 差分；统一路由至 DeepSeek、Codex、OpenAI、Claude、Gemini、兼容接口与本地 Ollama。"]
+  },
+  "4": {
+    en: ["04 · GATES & EXECUTION", "Local policy refuses password fields and pauses risky actions for confirmation; the confidence gate blocks blind clicks when tracking continuity drops; generation numbers cancel stale work before dispatch; native input stays immune to CJK IME pre-edit."],
+    zh: ["04 · 门控与执行", "本机硬拒密码框并拦截高危操作等待确认；连续性中断时由置信门控拦住盲点；单调代际标记在执行前作废过期计划；原生输入绕过中日韩输入法预编辑干扰。"]
+  }
+};
+
 const I18N = {
   en: {
     "nav.demos": "Demos",
     "nav.preview": "Preview",
     "nav.compare": "vs. Skydive",
-    "nav.tech": "Design",
+    "nav.tech": "Mechanisms",
     "nav.architecture": "Architecture",
-    "nav.quickstart": "Start",
+    "nav.benchmarks": "Timing",
     "nav.download": "v0.9.1",
-    "hero.badge": "v0.9.1 · macOS 14+ · Swift 6 · MIT License",
+    "hero.badge": "v0.9.1 · macOS 14+ · Swift 6 Strict Concurrency · MIT",
     "hero.title": "A fast, open-source macOS desktop co-pilot that works with the model of your choice.",
     "hero.subtitle": "Speak normally or type a request. SlimSkydive watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse. Perception, motion tracking, grounding, and safety run locally on your Mac, leaving the cloud model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or local Ollama.",
     "hero.ctaDemos": "Watch 1080p Demos",
+    "hero.ctaArch": "Explore Architecture",
     "hero.ctaDownload": "Download v0.9.1",
-    "hero.ctaSource": "Source on GitHub",
+    "spec.s1": "System 1 local (30 fps) / System 2 cloud (0.5–1.5 Hz)",
+    "spec.s2": "AX + Z-order occlusion + ANE OCR",
+    "spec.s3": "HTTP/2 SSE · zero RTP overhead",
+    "spec.s4": "UI-free Swift core · 101 checks",
     "stats.e2e": "End-to-end turn latency",
     "stats.prewarm": "Extra perception wait when speaking",
     "stats.targets": "Grounded targets on canvas UIs",
-    "stats.checks": "Headless invariant checks",
+    "stats.providers": "Pluggable cloud & local providers",
     "demos.eyebrow": "Recorded Demonstrations",
     "demos.title": "Unedited real-world screen recordings",
     "demos.subtitle": "Four 1080p 60 fps recordings with audio — continuous cup-tracking games, Chrome and arXiv paper workflows, and live VS Code collaboration.",
@@ -105,30 +132,41 @@ const I18N = {
     "ui.fig1": "<strong>Dynamic Capsule.</strong> Collapses to a compact, click-through bar during active voice sessions.",
     "ui.fig2": "<strong>Control Bar.</strong> Steady voice by default, an opt-in full-duplex toggle, and clear execution modes.",
     "ui.fig3": "<strong>Trace &amp; Latency Inspector (⌘D).</strong> Per-stage timing waterfall, annotated screen frame, and streamed model output.",
-    "cmp.eyebrow": "Comparison",
+    "cmp.eyebrow": "System Comparison",
     "cmp.title": "How it compares to OpenAI Skydive",
-    "cmp.subtitle": "Based strictly on OpenAI's published Skydive documentation, the GPT-6.1 Terra System Card appendix, and static client metadata reviewed in docs/RESEARCH.md.",
+    "cmp.subtitle": "Grounded strictly in OpenAI's published Skydive docs, the GPT-6.1 Terra System Card appendix, and static client metadata documented in docs/RESEARCH.md.",
     "cmp.thAxis": "Dimension",
     "cmp.thSky": "OpenAI Skydive",
     "cmp.thSlim": "SlimSkydive",
     "cmp.a1": "Targeting",
     "cmp.s1": "Continuous compressed video stream backed by a proprietary grounding model.",
-    "cmp.o1": "Combines occlusion-aware Accessibility geometry, on-device OCR for sparse or canvas UIs, and zoomed crops before clicking small targets.",
+    "cmp.o1": "Occlusion-aware Accessibility geometry, parallel on-device OCR for sparse/canvas UIs, and zoomed crops before clicking small targets.",
     "cmp.a2": "Fast motion",
     "cmp.s2": "Observed server-side within video sampling limits and network latency.",
-    "cmp.o2": "Tracked continuously on-device so the model reasons once the scene settles — with a confidence gate that blocks blind guesses.",
+    "cmp.o2": "Continuous local tracking wakes the model once the scene settles — with a confidence gate that blocks blind guesses.",
     "cmp.a3": "Context & causality",
     "cmp.s3": "Stateful cloud transceiver managing long-session video history.",
-    "cmp.o3": "Compact multi-turn memory carrying only the most recent frame as an anchor, plus action receipts and structured before/after UI diffs.",
+    "cmp.o3": "Bounded multi-turn memory carrying only the preceding frame as an anchor, plus action receipts and structured before/after UI diffs.",
     "cmp.a4": "Stack & speed",
     "cmp.s4": "Custom inference stack, native audio tokens, and LiveKit WebRTC.",
-    "cmp.o4": "Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech, reaching 660–930 ms end to end across pluggable models.",
+    "cmp.o4": "Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech: 660–930 ms end to end across pluggable models.",
     "cmp.a5": "Safety & control",
     "cmp.s5": "Two-tier cloud safeguards and physical input preemption.",
-    "cmp.o5": "Local password refusal, risky-action prompts, strict primary-display isolation, OS-level separation of real vs. synthetic input, and a full trace inspector.",
-    "hl.eyebrow": "How It's Designed",
-    "hl.title": "Architecture choices and the tradeoffs behind them",
-    "hl.subtitle": "Most of the interesting work in a desktop assistant happens outside the model prompt.",
+    "cmp.o5": "Local password refusal, risky-action prompts, primary-display isolation, OS-level separation of physical vs. synthetic input, and a full trace inspector.",
+    "hl.eyebrow": "Core Mechanisms",
+    "hl.title": "Engineering choices and the tradeoffs behind them",
+    "hl.subtitle": "Most of the real difficulty in a desktop assistant lives outside the model prompt.",
+    "mech.p1Title": "A. OCCLUSION + FREE SURFACE",
+    "mech.p1Front": "front window",
+    "mech.p1Blocked": "occluded center",
+    "mech.p1Cap": "Hit largest unobstructed region",
+    "mech.p2Title": "B. VISUAL PROPRIOCEPTION (⊕)",
+    "mech.p2Last": "last click",
+    "mech.p2Cap": "Next frame marks real landing spot",
+    "mech.p3Title": "C. CONTINUITY → CONFIDENCE GATE",
+    "mech.p3Pass": "ACT",
+    "mech.p3Hold": "RE-OBSERVE",
+    "mech.p3Cap": "Refuse blind clicks when track breaks",
     "hl.c1t": "Observe locally, reason occasionally",
     "hl.c1d": "Desktops move at 30–60 fps while cloud vision models respond at roughly 0.5–1.5 Hz. SlimSkydive runs continuous observation and motion tracking on the Mac and wakes the model only when you speak or a moving scene settles. The deliberate tradeoff is scope: it excels at desktop work, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.",
     "hl.c2t": "Refuse to guess when continuity breaks",
@@ -143,50 +181,75 @@ const I18N = {
     "hl.c6d": "Monotonic generation numbers invalidate stale plans the moment the screen or your intent shifts. Physical input is tagged separately from synthetic events at the OS level, so the assistant never interrupts itself — while stop words, double-Esc, or a sharp move of the mouse take over locally with zero network round-trip.",
     "hl.c7t": "Ground local voice in what's on screen",
     "hl.c7d": "On-device speech keeps audio private and fast, though it can stumble on jargon and homophones. SlimSkydive feeds visible screen labels and phonetic alternatives into intent resolution and defaults to steady turn-taking, with full-duplex listening opt-in. Short, isolated cross-language commands still trail native audio-token models — noted openly on the roadmap — while core geometry, occlusion, tracking, safety, and state stay isolated in a UI-free Swift module verified by 101 headless checks.",
-    "arch.eyebrow": "System Architecture",
-    "arch.title": "Closed loop and clean separation of concerns",
-    "arch.subtitle": "Pure domain logic stays decoupled from macOS runtime services. Implementation constants and module details live in ARCHITECTURE.md.",
-    "arch.hlLabel": "High-Level Loop",
-    "arch.hlUser": "User",
-    "arch.hlUserSub": "Voice / Mouse / Stop",
-    "arch.hlScreen": "Primary Display",
-    "arch.hlScreenSub": "Frames + semantic tree",
-    "arch.hlPerceive": "Local Perception",
-    "arch.hlPerceiveSub": "AX + OCR + tracking",
-    "arch.hlBrain": "Planner",
-    "arch.hlBrainSub": "Multi-turn + any VLM",
-    "arch.hlSafety": "Gates",
-    "arch.hlSafetySub": "Safety + confidence",
-    "arch.hlExec": "Execution",
-    "arch.hlExecSub": "Native input + HUD",
-    "arch.hlReturn": "Feedback: Executed actions immediately update the primary display; spoken stops, double-Esc, or sharp mouse movement reclaim control locally without a cloud round-trip.",
+    "arch.eyebrow": "System Blueprint",
+    "arch.title": "Dual-timescale control loop",
+    "arch.subtitle": "Select a layer to inspect how local real-time execution stays decoupled from interchangeable cloud or local models. Detailed module contracts live in ARCHITECTURE.md.",
+    "arch.fAll": "All Layers",
+    "arch.f1": "01 · Input",
+    "arch.f2": "02 · Perception",
+    "arch.f3": "03 · Memory & VLM",
+    "arch.f4": "04 · Gates & Exec",
+    "bp.zoneLocal": "SYSTEM 1 · ON-DEVICE · CONTINUOUS (30 FPS)",
+    "bp.zoneCloud": "SYSTEM 2 · MODEL LAYER · ON-DEMAND (0.5–1.5 HZ)",
+    "bp.bus": "0 ms local stop / takeover",
+    "bp.eTargets": "targets + settled state",
+    "bp.eVoice": "transcript + alts",
+    "bp.ePlan": "action plan",
+    "bp.eLoop": "Display updates close the loop",
+    "bp.n1t": "Input & Isolation",
+    "bp.n1s1": "Mic · Primary Display",
+    "bp.n1s2": "Physical vs. Synthetic",
+    "bp.n2t": "Perception & Motion",
+    "bp.n2s1": "AX · Z-Order CSG · OCR",
+    "bp.n2s2": "Flow Tracker · ⊕ Reticle",
+    "bp.n4at": "Deterministic Gates",
+    "bp.n4as1": "Safety · Confidence",
+    "bp.n4as2": "Generation Fence",
+    "bp.n4bt": "Execution & HUD",
+    "bp.n4bs1": "IME-Immune Input",
+    "bp.n4bs2": "Capsule · ⌘D Trace",
+    "bp.n3at": "Causal Session Memory",
+    "bp.n3as": "N−1 anchor · receipts · UI diffs",
+    "bp.n3bt": "Streaming Model Router",
+    "bp.n3bs": "DeepSeek · Codex · Claude · Ollama",
+    "arch.dAllTitle": "ALL LAYERS",
+    "arch.dAllBody": "Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 101 headless checks), decoupled from macOS runtime services in SlimSkydive.",
     "arch.thLayer": "Layer",
-    "arch.thRole": "Responsibility",
+    "arch.thPackage": "Boundary",
+    "arch.thRole": "Technical Responsibility",
     "arch.l1": "1. Input & Isolation",
-    "arch.r1": "Continuous microphone with streaming ASR and screen-context grounding; low-overhead primary-display capture with change gating; physical vs. synthetic input arbitration and emergency stop handling.",
+    "arch.r1": "Continuous microphone with streaming ASR and screen-context grounding; low-overhead primary-display capture with change gating; OS-level physical vs. synthetic input arbitration and emergency stop.",
     "arch.l2": "2. Perception & Motion",
-    "arch.r2": "Accessibility tree with Z-order occlusion geometry; parallel on-device OCR for sparse or canvas UIs; versioned target store; annotated frames with last-click feedback; continuous local motion and continuity tracking.",
-    "arch.l3": "3. Planning & Memory",
-    "arch.r3": "Bounded multi-turn session state with structured before/after UI diffs and loop suppression; streaming model router supporting DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.",
+    "arch.r2": "Accessibility tree clipped against real Z-order occlusion; parallel on-device OCR for sparse/canvas UIs; versioned target store; annotated frames with last-click marker; continuous local motion tracking.",
+    "arch.l3": "3. Memory & Planning",
+    "arch.r3": "Bounded multi-turn state with structured before/after UI diffs and loop suppression; streaming model router covering DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.",
     "arch.l4": "4. Gates & Execution",
-    "arch.r4": "Local password refusal and risky-action confirmations; confidence gate against blind clicks; generation-fenced execution; IME-immune native input; click-through capsule HUD and ⌘D trace inspector.",
-    "bench.eyebrow": "Performance",
-    "bench.title": "Typical latency on Apple Silicon",
-    "bench.subtitle": "Measured with the default DeepSeek V4.1 Flash SSE endpoint (thinking disabled). Cloud VLMs run at roughly 0.5–1.5 Hz — well-suited to desktop collaboration and tracked single decisions, not 60 fps reflex games.",
-    "bench.thStage": "Stage",
-    "bench.thRel": "Relative",
-    "bench.thTime": "Typical",
-    "bench.thNote": "Notes",
-    "bench.r1": "Speech endpoint → final transcript",
-    "bench.n1": "Streamed while speaking",
-    "bench.r2": "Perception (Accessibility + OCR)",
-    "bench.n2": "Prewarmed during speech",
-    "bench.r3": "Model TTFT + streamed action plan",
-    "bench.n3": "Prewarmed connection, compact early-stop output",
-    "bench.r4": "Safety gate + native actuation",
-    "bench.n4": "Click, hotkey, scroll, or IME-immune text input",
-    "bench.rTotal": "End to end (speech end → action done)",
-    "bench.nTotal": "Sub-second interactive loop",
+    "arch.r4": "Local password refusal and risky-action confirmation; confidence gate against blind clicks; generation-fenced execution; IME-immune native input; click-through capsule HUD and ⌘D trace inspector.",
+    "bench.eyebrow": "Critical-Path Timing",
+    "bench.title": "How perception disappears behind speech",
+    "bench.subtitle": "Measured on Apple Silicon with DeepSeek V4.1 Flash SSE (thinking disabled). Prewarm overlap while speaking is shown left of 0 ms; cloud VLMs run at ~0.5–1.5 Hz and are not built for 60 fps reflex action games.",
+    "bench.thLane": "Critical-Path Track",
+    "bench.axisZero": "0ms (end)",
+    "bench.thCost": "Added Wait",
+    "bench.l1": "Voice & ASR",
+    "bench.s1": "Streamed while speaking",
+    "bench.speaking": "speaking",
+    "bench.l2": "AX + ANE OCR",
+    "bench.s2": "Overlapped prewarm",
+    "bench.prewarm": "prewarmed",
+    "bench.l3": "Connection / TLS",
+    "bench.s3": "Kept warm before submit",
+    "bench.warm": "warm pool",
+    "bench.l4": "Model Inference",
+    "bench.s4": "TTFT + compact early-stop",
+    "bench.l5": "Gate + Actuation",
+    "bench.s5": "Local checks + native input",
+    "bench.lTotal": "End to End",
+    "bench.sTotal": "Speech end → action done",
+    "bench.lg1": "Hidden behind speech (0 ms added)",
+    "bench.lg2": "Model TTFT",
+    "bench.lg3": "Streamed action plan",
+    "bench.lg4": "Local gate & native actuation",
     "qs.eyebrow": "Quick Start",
     "qs.title": "Try SlimSkydive",
     "qs.subtitle": "Requires macOS 14+ (macOS 26+ enables native SpeechAnalyzer) and Swift 6.0+. Keys live in macOS Keychain or ~/.env and are never logged.",
@@ -208,20 +271,24 @@ const I18N = {
     "nav.demos": "实拍演示",
     "nav.preview": "界面预览",
     "nav.compare": "对比 Skydive",
-    "nav.tech": "架构思路",
-    "nav.architecture": "系统架构",
-    "nav.quickstart": "快速开始",
+    "nav.tech": "核心机制",
+    "nav.architecture": "系统蓝图",
+    "nav.benchmarks": "关键路径",
     "nav.download": "v0.9.1",
-    "hero.badge": "v0.9.1 · macOS 14+ · Swift 6 · MIT 协议",
+    "hero.badge": "v0.9.1 · macOS 14+ · Swift 6 严格并发 · MIT 协议",
     "hero.title": "开源、原生的 macOS 实时桌面协作助手——自由选择你信任的模型。",
     "hero.subtitle": "打开会话后，它持续听你说话、观察你的主屏幕，以亚秒级的响应与你并肩操作电脑；当你随时开口改口或挪动鼠标时，它会立刻让出控制权。感知、运动追踪、界面定位和安全护栏全部留在 Mac 本机，云端模型可以在 DeepSeek、Codex、OpenAI、Claude、Gemini 或本地 Ollama 之间随时切换。",
     "hero.ctaDemos": "观看 1080p 演示",
+    "hero.ctaArch": "查看系统蓝图",
     "hero.ctaDownload": "下载 v0.9.1",
-    "hero.ctaSource": "GitHub 源码",
+    "spec.s1": "System 1 端侧 30 fps / System 2 云端 0.5–1.5 Hz",
+    "spec.s2": "无障碍树 + Z-Order 遮挡 + 端侧 OCR",
+    "spec.s3": "HTTP/2 SSE · 零 RTP 开销",
+    "spec.s4": "零 UI 纯核心 · 101 项检查",
     "stats.e2e": "端到端单轮延迟",
     "stats.prewarm": "说话期预热额外等待",
     "stats.targets": "画布界面可提取目标数",
-    "stats.checks": "无界面不变量检查",
+    "stats.providers": "可插拔云端与本地模型",
     "demos.eyebrow": "实拍演示",
     "demos.title": "未剪辑的真实桌面录屏",
     "demos.subtitle": "四段 1080p 60 fps 带声录屏，覆盖三仙归洞连续追踪、Chrome 与 arXiv 论文阅读，以及 VS Code 实时协作。",
@@ -252,9 +319,20 @@ const I18N = {
     "cmp.a5": "安全与掌控",
     "cmp.s5": "云端双层审核与物理输入抢占。",
     "cmp.o5": "本机拒填密码、高危操作必拦确认、主屏隔离、系统级区分物理与合成输入，并开放全链路 Trace。",
-    "hl.eyebrow": "架构思路与取舍",
+    "hl.eyebrow": "核心技术机制",
     "hl.title": "真正决定体验的，往往不在 Prompt 里",
-    "hl.subtitle": "客户端如何处理时间、不确定性和控制权，以及我们为此主动接受的边界。",
+    "hl.subtitle": "客户端如何处理空间遮挡、时间连续性、延迟与控制权。",
+    "mech.p1Title": "A. 遮挡剔除与最大净空",
+    "mech.p1Front": "上层遮挡窗",
+    "mech.p1Blocked": "被遮挡中心",
+    "mech.p1Cap": "命中最大无遮挡可点区域",
+    "mech.p2Title": "B. 视觉本体感觉（⊕）",
+    "mech.p2Last": "上拍落点",
+    "mech.p2Cap": "下一帧回显真实落点并自纠",
+    "mech.p3Title": "C. 连续性 → 置信门控",
+    "mech.p3Pass": "放行点击",
+    "mech.p3Hold": "重新观察",
+    "mech.p3Cap": "轨迹中断时拒绝盲点",
     "hl.c1t": "观察留在本地，推理只在关键时刻发生",
     "hl.c1d": "桌面以每秒 30 到 60 帧变化，云端视觉模型的决策频率大约在 0.5 到 1.5 Hz。SlimSkydive 把连续采集与运动追踪留在 Mac 本机，只在你开口或动态停稳时唤醒模型。它擅长日常桌面协作、回合制操作和“本地盯全程、最后做一次判断”的任务，而不是 60 fps 的高频反射动作游戏。",
     "hl.c2t": "没看清的时候，不让模型猜",
@@ -269,50 +347,75 @@ const I18N = {
     "hl.c6d": "单调递增的代际标记会在画面变化或用户改口时立刻作废旧计划。合成事件在系统层带独立标识，不会把自己误判成用户操作；开口喊停、双击 Esc 或大幅移鼠都能在本地瞬间接管，无需等云端往返。",
     "hl.c7t": "用屏幕上下文帮语音消歧",
     "hl.c7d": "端侧语音识别兼顾隐私和速度，但容易把专业词和短口令听成同音字。SlimSkydive 会把当前屏幕可见文字与候选发音一起交给意图解析；默认稳态轮次，全双工保留为实验开关。跨语种孤立短指令目前仍弱于原生音频模型，已列入后续方向。底层几何、遮挡、追踪、安全与状态机均收拢在零 UI 领域核心里，由 101 项无界面检查守住。",
-    "arch.eyebrow": "系统架构",
-    "arch.title": "清晰分层的闭环设计",
-    "arch.subtitle": "纯领域核心与 macOS 运行时完全解耦，参数常量与模块职责详见 ARCHITECTURE.md。",
-    "arch.hlLabel": "高层闭环总览",
-    "arch.hlUser": "用户",
-    "arch.hlUserSub": "语音 / 键鼠 / 急停",
-    "arch.hlScreen": "Mac 主屏",
-    "arch.hlScreenSub": "画面帧 + 语义树",
-    "arch.hlPerceive": "端侧感知",
-    "arch.hlPerceiveSub": "无障碍 + OCR + 追踪",
-    "arch.hlBrain": "规划层",
-    "arch.hlBrainSub": "多轮会话 + 任意 VLM",
-    "arch.hlSafety": "门控层",
-    "arch.hlSafetySub": "安全 + 置信度",
-    "arch.hlExec": "执行层",
-    "arch.hlExecSub": "原生输入 + HUD",
-    "arch.hlReturn": "反馈闭环：动作执行后立即更新主屏；开口喊停、双击 Esc 或大幅移动鼠标均在本地瞬间接管，不经云端往返。",
+    "arch.eyebrow": "系统蓝图",
+    "arch.title": "双时间尺度闭环拓扑",
+    "arch.subtitle": "点击任意层级查看端侧实时环如何与可替换的云端/本地模型解耦。完整模块契约详见 ARCHITECTURE.md。",
+    "arch.fAll": "全部层级",
+    "arch.f1": "01 · 输入",
+    "arch.f2": "02 · 感知",
+    "arch.f3": "03 · 记忆与模型",
+    "arch.f4": "04 · 门控与执行",
+    "bp.zoneLocal": "SYSTEM 1 · 端侧 · 持续运行（30 FPS）",
+    "bp.zoneCloud": "SYSTEM 2 · 模型层 · 按需唤醒（0.5–1.5 HZ）",
+    "bp.bus": "0 ms 本地急停 / 接管总线",
+    "bp.eTargets": "目标与停稳态",
+    "bp.eVoice": "转写 + 候选发音",
+    "bp.ePlan": "动作计划",
+    "bp.eLoop": "主屏状态更新并闭环回流",
+    "bp.n1t": "输入与隔离",
+    "bp.n1s1": "麦克风 · 主屏幕",
+    "bp.n1s2": "物理与合成事件分离",
+    "bp.n2t": "感知与运动",
+    "bp.n2s1": "AX · Z-Order CSG · OCR",
+    "bp.n2s2": "运动追踪 · ⊕ 落点准星",
+    "bp.n4at": "确定性门控",
+    "bp.n4as1": "安全护栏 · 置信门",
+    "bp.n4as2": "代际执行水位线",
+    "bp.n4bt": "执行与 HUD",
+    "bp.n4bs1": "输入法免疫输入",
+    "bp.n4bs2": "灵动胶囊 · ⌘D Trace",
+    "bp.n3at": "因果会话记忆",
+    "bp.n3as": "N−1 锚点 · 回执 · UI 差分",
+    "bp.n3bt": "流式模型路由",
+    "bp.n3bs": "DeepSeek · Codex · Claude · Ollama",
+    "arch.dAllTitle": "全部层级",
+    "arch.dAllBody": "纯领域逻辑收敛在零 UI 依赖的 SlimSkydiveCore（由 101 项无界面检查守住），与 SlimSkydive 中的 macOS 运行时完全解耦。",
     "arch.thLayer": "层级",
-    "arch.thRole": "核心职责",
+    "arch.thPackage": "模块边界",
+    "arch.thRole": "技术职责",
     "arch.l1": "1. 输入与隔离",
-    "arch.r1": "持续拾音、流式 ASR 与屏幕语境消歧；低开销主屏采集与变化门控；物理与合成输入仲裁及急停响应。",
+    "arch.r1": "持续拾音、流式 ASR 与屏幕语境消歧；低开销主屏采集与变化门控；系统级物理与合成输入仲裁及急停响应。",
     "arch.l2": "2. 感知与运动",
-    "arch.r2": "无障碍树与 Z-Order 遮挡几何；稀疏及画布界面并行端侧 OCR；版本化目标库；标注帧与落点回显；端侧连续运动追踪。",
-    "arch.l3": "3. 规划与记忆",
-    "arch.r3": "有界多轮会话、结构化 UI 前后差分与防循环；流式模型路由支持 DeepSeek、Codex、OpenAI、Claude、Gemini、兼容接口与本地 Ollama。",
+    "arch.r2": "结合真实 Z-Order 遮挡裁剪的无障碍树；稀疏与画布界面并行端侧 OCR；版本化目标库；带落点回显的标注帧；端侧连续运动追踪。",
+    "arch.l3": "3. 记忆与规划",
+    "arch.r3": "有界多轮状态、结构化 UI 前后差分与防循环；流式模型路由覆盖 DeepSeek、Codex、OpenAI、Claude、Gemini、兼容接口与本地 Ollama。",
     "arch.l4": "4. 门控与执行",
     "arch.r4": "本机密码拒填与高危确认；盲点置信门控；代际执行门控；输入法免疫原生输入；穿透式胶囊 HUD 与 ⌘D 调试看板。",
-    "bench.eyebrow": "性能表现",
-    "bench.title": "Apple Silicon 典型实测耗时",
-    "bench.subtitle": "默认 DeepSeek V4.1 Flash SSE 接口（thinking: disabled）。云端 VLM 典型频率约 0.5–1.5 Hz，适合桌面协作与追踪后单次决策，不适用于 60 fps 反射动作游戏。",
-    "bench.thStage": "阶段",
-    "bench.thRel": "占比参考",
-    "bench.thTime": "典型耗时",
-    "bench.thNote": "说明",
-    "bench.r1": "语音停顿 → 最终转写收敛",
-    "bench.n1": "说话期间同步流式转写",
-    "bench.r2": "屏幕感知（无障碍树 + OCR）",
-    "bench.n2": "与说话过程并行预热",
-    "bench.r3": "模型首字延迟与流式规划",
-    "bench.n3": "预热长连接，紧凑输出早停",
-    "bench.r4": "本地安全门控与桌面执行",
-    "bench.n4": "点击、快捷键、滚动及输入法免疫文本输入",
-    "bench.rTotal": "端到端（说完话 → 动作完成）",
-    "bench.nTotal": "亚秒级交互闭环",
+    "bench.eyebrow": "关键路径时序",
+    "bench.title": "感知耗时如何藏进说话过程",
+    "bench.subtitle": "Apple Silicon + DeepSeek V4.1 Flash SSE（thinking: disabled）典型实测。0 ms 左侧示意说话期间的并行预热；云端 VLM 频率约 0.5–1.5 Hz，不适用于 60 fps 反射动作游戏。",
+    "bench.thLane": "关键路径泳道",
+    "bench.axisZero": "0ms（说完）",
+    "bench.thCost": "关键路径耗时",
+    "bench.l1": "语音与转写",
+    "bench.s1": "说话期间同步流式转写",
+    "bench.speaking": "说话中",
+    "bench.l2": "AX + 端侧 OCR",
+    "bench.s2": "并行预热",
+    "bench.prewarm": "并行预热完成",
+    "bench.l3": "长连接 / TLS",
+    "bench.s3": "提交前保持预热",
+    "bench.warm": "热连接池",
+    "bench.l4": "模型推理",
+    "bench.s4": "首字延迟 + 紧凑早停",
+    "bench.l5": "门控 + 原生执行",
+    "bench.s5": "本地核验 + 键鼠执行",
+    "bench.lTotal": "端到端总计",
+    "bench.sTotal": "说完话 → 动作完成",
+    "bench.lg1": "隐藏在说话期内（不占关键路径）",
+    "bench.lg2": "模型首字延迟 (TTFT)",
+    "bench.lg3": "流式动作计划",
+    "bench.lg4": "本地门控与原生执行",
     "qs.eyebrow": "快速开始",
     "qs.title": "体验 SlimSkydive",
     "qs.subtitle": "需要 macOS 14+（macOS 26+ 支持原生 SpeechAnalyzer）与 Swift 6.0+。密钥保存在 macOS 钥匙串或 ~/.env，绝不写入日志。",
@@ -341,6 +444,29 @@ let currentLang = (() => {
 })();
 
 let currentDemoId = DEMOS[0].id;
+let activeLayer = "all";
+
+function selectLayer(layer) {
+  activeLayer = layer;
+  const svg = document.getElementById("archSvg");
+  svg.classList.toggle("has-filter", layer !== "all");
+
+  svg.querySelectorAll(".arch-node").forEach((node) => {
+    node.classList.toggle("is-active", layer !== "all" && node.dataset.layer === layer);
+  });
+  document.querySelectorAll(".layer-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.layerFilter === layer);
+  });
+  document.querySelectorAll(".arch-table tbody tr").forEach((row) => {
+    row.classList.toggle("is-active", layer !== "all" && row.dataset.layerRow === layer);
+  });
+
+  const detail = LAYER_DETAILS[layer] || LAYER_DETAILS.all;
+  const [title, body] = detail[currentLang];
+  const bar = document.getElementById("archDetail");
+  bar.querySelector("strong").textContent = title;
+  bar.querySelector("span").textContent = body;
+}
 
 function renderDemoTabs() {
   const wrap = document.getElementById("demoTabs");
@@ -401,14 +527,38 @@ function applyLanguage(lang) {
   const dict = I18N[lang];
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
-    if (dict[key]) el.innerHTML = dict[key];
+    if (!dict[key]) return;
+    if (el.namespaceURI === "http://www.w3.org/2000/svg") {
+      el.textContent = dict[key];
+    } else {
+      el.innerHTML = dict[key];
+    }
   });
 
+  selectLayer(activeLayer);
   selectDemo(currentDemoId, false);
 }
 
 document.getElementById("langToggle").addEventListener("click", () => {
   applyLanguage(currentLang === "en" ? "zh" : "en");
+});
+
+document.querySelectorAll(".layer-btn").forEach((btn) => {
+  btn.addEventListener("click", () => selectLayer(btn.dataset.layerFilter));
+});
+
+document.querySelectorAll("#archSvg .arch-node").forEach((node) => {
+  node.addEventListener("click", () => {
+    const next = node.dataset.layer;
+    selectLayer(activeLayer === next ? "all" : next);
+  });
+});
+
+document.querySelectorAll(".arch-table tbody tr").forEach((row) => {
+  row.addEventListener("click", () => {
+    const next = row.dataset.layerRow;
+    selectLayer(activeLayer === next ? "all" : next);
+  });
 });
 
 document.querySelectorAll(".copy-btn").forEach((btn) => {

@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#ffffff" />
   <title>SlimSkydive — Open-Source macOS Desktop Co-Pilot</title>
-  <meta name="description" content="A fast, open-source macOS desktop co-pilot in Swift 6 that works with the model of your choice. Watch unedited 1080p demos and explore the architecture." />
+  <meta name="description" content="A fast, open-source macOS desktop co-pilot in Swift 6. On-device 30 fps perception, occlusion-aware grounding, bounded causal memory, and pluggable models." />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <meta property="og:title" content="SlimSkydive — Open-Source macOS Desktop Co-Pilot" />
-  <meta property="og:description" content="A native Swift 6 desktop co-pilot with on-device perception, motion tracking, bounded causal memory, and pluggable models." />
+  <meta property="og:description" content="Technical schematics, parallel latency breakdown, and unedited 1080p 60 fps recordings." />
   <meta property="og:image" content="assets/debug-panel.jpg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -23,9 +23,9 @@
         <a href="#demos" data-i18n="nav.demos">Demos</a>
         <a href="#screenshots" data-i18n="nav.preview">Preview</a>
         <a href="#compare" data-i18n="nav.compare">vs. Skydive</a>
-        <a href="#technical" data-i18n="nav.tech">Design</a>
+        <a href="#technical" data-i18n="nav.tech">Mechanisms</a>
         <a href="#architecture" data-i18n="nav.architecture">Architecture</a>
-        <a href="#quickstart" data-i18n="nav.quickstart">Start</a>
+        <a href="#benchmarks" data-i18n="nav.benchmarks">Timing</a>
       </nav>
       <div class="nav-actions">
         <button class="lang-toggle" id="langToggle" type="button" aria-label="Switch language">
@@ -42,7 +42,7 @@
     <!-- Hero -->
     <section class="hero container">
       <div class="hero-kicker">
-        <span data-i18n="hero.badge">v0.9.1 · macOS 14+ · Swift 6 · MIT License</span>
+        <span data-i18n="hero.badge">v0.9.1 · macOS 14+ · Swift 6 Strict Concurrency · MIT</span>
       </div>
       <h1 data-i18n="hero.title">A fast, open-source macOS desktop co-pilot that works with the model of your choice.</h1>
       <p class="hero-sub" data-i18n="hero.subtitle">
@@ -50,8 +50,15 @@
       </p>
       <div class="hero-cta">
         <a class="btn btn-primary btn-lg" href="#demos" data-i18n="hero.ctaDemos">Watch 1080p Demos</a>
+        <a class="btn btn-secondary btn-lg" href="#architecture" data-i18n="hero.ctaArch">Explore Architecture</a>
         <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1" target="_blank" rel="noreferrer" data-i18n="hero.ctaDownload">Download v0.9.1</a>
-        <a class="btn btn-secondary btn-lg" href="https://github.com/Mosi-AI/SlimSkydive" target="_blank" rel="noreferrer" data-i18n="hero.ctaSource">Source on GitHub</a>
+      </div>
+
+      <div class="hero-tech-bar" aria-label="Technical profile">
+        <span data-i18n="spec.s1">System 1 local (30 fps) / System 2 cloud (0.5–1.5 Hz)</span>
+        <span data-i18n="spec.s2">AX + Z-order occlusion + ANE OCR</span>
+        <span data-i18n="spec.s3">HTTP/2 SSE · zero RTP overhead</span>
+        <span data-i18n="spec.s4">UI-free Swift core · 101 checks</span>
       </div>
 
       <div class="stats-strip">
@@ -68,8 +75,8 @@
           <div class="stat-label" data-i18n="stats.targets">Grounded targets on canvas UIs</div>
         </div>
         <div>
-          <div class="stat-value">101</div>
-          <div class="stat-label" data-i18n="stats.checks">Headless invariant checks</div>
+          <div class="stat-value">7</div>
+          <div class="stat-label" data-i18n="stats.providers">Pluggable cloud &amp; local providers</div>
         </div>
       </div>
     </section>
@@ -131,9 +138,9 @@
     <!-- Skydive Comparison -->
     <section class="section container" id="compare">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="cmp.eyebrow">Comparison</p>
+        <p class="eyebrow" data-i18n="cmp.eyebrow">System Comparison</p>
         <h2 data-i18n="cmp.title">How it compares to OpenAI Skydive</h2>
-        <p data-i18n="cmp.subtitle">Based strictly on OpenAI's published Skydive documentation, the GPT-6.1 Terra System Card appendix, and static client metadata reviewed in docs/RESEARCH.md.</p>
+        <p data-i18n="cmp.subtitle">Grounded strictly in OpenAI's published Skydive docs, the GPT-6.1 Terra System Card appendix, and static client metadata documented in docs/RESEARCH.md.</p>
       </div>
       <div class="table-wrap">
         <table>
@@ -148,207 +155,404 @@
             <tr>
               <td><strong data-i18n="cmp.a1">Targeting</strong></td>
               <td data-i18n="cmp.s1">Continuous compressed video stream backed by a proprietary grounding model.</td>
-              <td data-i18n="cmp.o1">Combines occlusion-aware Accessibility geometry, on-device OCR for sparse or canvas UIs, and zoomed crops before clicking small targets.</td>
+              <td data-i18n="cmp.o1">Occlusion-aware Accessibility geometry, parallel on-device OCR for sparse/canvas UIs, and zoomed crops before clicking small targets.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a2">Fast motion</strong></td>
               <td data-i18n="cmp.s2">Observed server-side within video sampling limits and network latency.</td>
-              <td data-i18n="cmp.o2">Tracked continuously on-device so the model reasons once the scene settles — with a confidence gate that blocks blind guesses.</td>
+              <td data-i18n="cmp.o2">Continuous local tracking wakes the model once the scene settles — with a confidence gate that blocks blind guesses.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a3">Context &amp; causality</strong></td>
               <td data-i18n="cmp.s3">Stateful cloud transceiver managing long-session video history.</td>
-              <td data-i18n="cmp.o3">Compact multi-turn memory carrying only the most recent frame as an anchor, plus action receipts and structured before/after UI diffs.</td>
+              <td data-i18n="cmp.o3">Bounded multi-turn memory carrying only the preceding frame as an anchor, plus action receipts and structured before/after UI diffs.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a4">Stack &amp; speed</strong></td>
               <td data-i18n="cmp.s4">Custom inference stack, native audio tokens, and LiveKit WebRTC.</td>
-              <td data-i18n="cmp.o4">Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech, reaching 660–930 ms end to end across pluggable models.</td>
+              <td data-i18n="cmp.o4">Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech: 660–930 ms end to end across pluggable models.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a5">Safety &amp; control</strong></td>
               <td data-i18n="cmp.s5">Two-tier cloud safeguards and physical input preemption.</td>
-              <td data-i18n="cmp.o5">Local password refusal, risky-action prompts, strict primary-display isolation, OS-level separation of real vs. synthetic input, and a full trace inspector.</td>
+              <td data-i18n="cmp.o5">Local password refusal, risky-action prompts, primary-display isolation, OS-level separation of physical vs. synthetic input, and a full trace inspector.</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- Design & Tradeoffs -->
+    <!-- Core Mechanisms (with 3-Panel Technical Schematic) -->
     <section class="section container" id="technical">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="hl.eyebrow">How It's Designed</p>
-        <h2 data-i18n="hl.title">Architecture choices and the tradeoffs behind them</h2>
-        <p data-i18n="hl.subtitle">Most of the interesting work in a desktop assistant happens outside the model prompt.</p>
+        <p class="eyebrow" data-i18n="hl.eyebrow">Core Mechanisms</p>
+        <h2 data-i18n="hl.title">Engineering choices and the tradeoffs behind them</h2>
+        <p data-i18n="hl.subtitle">Most of the real difficulty in a desktop assistant lives outside the model prompt.</p>
       </div>
+
+      <figure class="mech-strip">
+        <svg class="mech-svg" viewBox="0 0 900 186" role="img" aria-label="Three core SlimSkydive mechanisms: occlusion-aware hit surface, visual proprioception marker, and motion continuity gate">
+          <!-- Panel 1: Z-Order Occlusion & CSG -->
+          <rect class="svg-panel" x="0" y="0" width="288" height="186" rx="5" />
+          <text class="svg-title" x="16" y="24" data-i18n="mech.p1Title">A. OCCLUSION + FREE SURFACE</text>
+          <rect x="24" y="42" width="176" height="94" rx="4" fill="#f7f7f6" stroke="#c8ccc7" stroke-width="1.2" />
+          <rect x="28" y="46" width="84" height="86" rx="2" fill="rgba(15,118,110,0.12)" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="4 3" />
+          <rect x="116" y="56" width="148" height="88" rx="4" fill="#ffffff" stroke="#111315" stroke-width="1.4" />
+          <text class="svg-cap" x="130" y="75" data-i18n="mech.p1Front">front window</text>
+          <!-- occluded raw center -->
+          <g transform="translate(124,89)" opacity="0.6">
+            <line x1="-5" y1="-5" x2="5" y2="5" stroke="#b91c1c" stroke-width="1.5" />
+            <line x1="5" y1="-5" x2="-5" y2="5" stroke="#b91c1c" stroke-width="1.5" />
+          </g>
+          <text class="svg-cap" x="136" y="93" data-i18n="mech.p1Blocked">occluded center</text>
+          <!-- solved safe point -->
+          <circle cx="70" cy="89" r="9" fill="none" stroke="#0f766e" stroke-width="1.5" />
+          <circle cx="70" cy="89" r="3" fill="#0f766e" />
+          <rect x="34" y="52" width="28" height="15" rx="3" fill="#0f766e" />
+          <text x="48" y="63" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="9.5" font-weight="600" fill="#fff">#14</text>
+          <text class="svg-accent" x="16" y="168" data-i18n="mech.p1Cap">Hit largest unobstructed region</text>
+
+          <!-- Panel 2: Visual Proprioception -->
+          <rect class="svg-panel" x="306" y="0" width="288" height="186" rx="5" />
+          <text class="svg-title" x="322" y="24" data-i18n="mech.p2Title">B. VISUAL PROPRIOCEPTION (⊕)</text>
+          <rect x="324" y="42" width="252" height="94" rx="4" fill="#f7f7f6" stroke="#c8ccc7" stroke-width="1.2" />
+          <!-- unlabelled target icon -->
+          <rect x="468" y="70" width="38" height="38" rx="6" fill="#ffffff" stroke="#111315" stroke-width="1.3" />
+          <polygon points="482,81 482,97 495,89" fill="#111315" />
+          <!-- previous click reticle -->
+          <g transform="translate(418,89)">
+            <circle cx="0" cy="0" r="10" fill="none" stroke="#be185d" stroke-width="1.6" />
+            <line x1="-14" y1="0" x2="14" y2="0" stroke="#be185d" stroke-width="1.2" />
+            <line x1="0" y1="-14" x2="0" y2="14" stroke="#be185d" stroke-width="1.2" />
+          </g>
+          <text class="svg-rose" x="366" y="122" data-i18n="mech.p2Last">last click</text>
+          <!-- correction vector -->
+          <path d="M 432 82 Q 448 64 466 74" fill="none" stroke="#0f766e" stroke-width="1.5" stroke-dasharray="3 3" />
+          <polygon points="468,75 460,76 464,69" fill="#0f766e" />
+          <text class="svg-accent" x="444" y="61">Δ</text>
+          <text class="svg-accent" x="322" y="168" data-i18n="mech.p2Cap">Next frame marks real landing spot</text>
+
+          <!-- Panel 3: Motion Continuity -> Confidence Gate -->
+          <rect class="svg-panel" x="612" y="0" width="288" height="186" rx="5" />
+          <text class="svg-title" x="628" y="24" data-i18n="mech.p3Title">C. CONTINUITY → CONFIDENCE GATE</text>
+          <rect x="630" y="42" width="252" height="94" rx="4" fill="#f7f7f6" stroke="#c8ccc7" stroke-width="1.2" />
+          <!-- swap paths -->
+          <path d="M 644 74 C 676 74 686 106 716 106 C 744 106 756 68 784 68" fill="none" stroke="#0f766e" stroke-width="2" />
+          <path d="M 644 106 C 676 106 686 74 716 74 C 744 74 756 106 784 106" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3" />
+          <!-- blur band -->
+          <rect x="702" y="54" width="28" height="72" fill="rgba(185,28,28,0.08)" stroke="rgba(185,28,28,0.28)" stroke-dasharray="2 2" />
+          <!-- settle line -->
+          <line x1="784" y1="50" x2="784" y2="128" stroke="#666c75" stroke-width="1" stroke-dasharray="3 2" />
+          <!-- outcomes -->
+          <circle cx="784" cy="68" r="4" fill="#0f766e" />
+          <rect x="798" y="57" width="70" height="22" rx="3" fill="#0f766e" />
+          <text x="833" y="72" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="9.5" font-weight="600" fill="#fff" data-i18n="mech.p3Pass">ACT</text>
+
+          <circle cx="784" cy="106" r="4" fill="#b91c1c" />
+          <rect x="798" y="95" width="70" height="22" rx="3" fill="#ffffff" stroke="#b91c1c" stroke-width="1.3" />
+          <text x="833" y="110" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="9.5" font-weight="600" fill="#b91c1c" data-i18n="mech.p3Hold">RE-OBSERVE</text>
+          <text class="svg-accent" x="628" y="168" data-i18n="mech.p3Cap">Refuse blind clicks when track breaks</text>
+        </svg>
+      </figure>
 
       <div class="tech-grid">
         <article class="tech-item">
           <div class="tech-num">01</div>
           <h3 data-i18n="hl.c1t">Observe locally, reason occasionally</h3>
           <p data-i18n="hl.c1d">Desktops move at 30–60 fps while cloud vision models respond at roughly 0.5–1.5 Hz. SlimSkydive runs continuous observation and motion tracking on the Mac and wakes the model only when you speak or a moving scene settles. The deliberate tradeoff is scope: it excels at desktop work, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.</p>
+          <span class="tech-meta">System 1 (30 fps local) → System 2 (0.5–1.5 Hz cloud)</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">02</div>
           <h3 data-i18n="hl.c2t">Refuse to guess when continuity breaks</h3>
           <p data-i18n="hl.c2d">Vision models rarely admit they lost track. When an animation blurs, frames drop, or an object passes behind another, they still emit a plausible coordinate. SlimSkydive separates confidence in what was observed from planning what to click next, pausing for a fresh look whenever continuity is uncertain.</p>
+          <span class="tech-meta">Confidence gate · explicit re-observation</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">03</div>
           <h3 data-i18n="hl.c3t">Ground structurally, then check visually</h3>
           <p data-i18n="hl.c3d">Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface; sparse and canvas regions run on-device OCR in parallel; small ambiguous targets zoom in before committing. Every next frame also marks where the previous click actually landed so the model can correct misses visually.</p>
+          <span class="tech-meta">AX + Z-order CSG + ANE OCR + ROI zoom + ⊕ reticle</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">04</div>
           <h3 data-i18n="hl.c4t">Keep memory compact and causal</h3>
           <p data-i18n="hl.c4d">Genuine multi-turn history avoids single-frame amnesia without piling up screenshots: only the preceding turn stays as a compact visual anchor. Read-only inspection stays separate from actions that change the screen, and each step returns an action receipt alongside a structured before/after UI diff.</p>
+          <span class="tech-meta">Multi-turn state · N−1 anchor · read/write split</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">05</div>
           <h3 data-i18n="hl.c5t">Parallelize the critical path — and wait on WebRTC</h3>
           <p data-i18n="hl.c5d">When frames and audio already share process memory and the model speaks HTTP/2 image-text streaming, wrapping them in RTP encoding and jitter buffers only adds latency. SlimSkydive overlaps perception and connection warm-up with speech instead, reserving WebRTC for native end-to-end audio/video models.</p>
+          <span class="tech-meta">HTTP/2 SSE / WS today · WebRTC for native A/V</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">06</div>
           <h3 data-i18n="hl.c6t">Put the user ahead of every in-flight task</h3>
           <p data-i18n="hl.c6d">Monotonic generation numbers invalidate stale plans the moment the screen or your intent shifts. Physical input is tagged separately from synthetic events at the OS level, so the assistant never interrupts itself — while stop words, double-Esc, or a sharp move of the mouse take over locally with zero network round-trip.</p>
+          <span class="tech-meta">Generation fence · physical input priority</span>
         </article>
         <article class="tech-item wide">
           <div class="tech-num">07</div>
           <h3 data-i18n="hl.c7t">Ground local voice in what's on screen</h3>
           <p data-i18n="hl.c7d">On-device speech keeps audio private and fast, though it can stumble on jargon and homophones. SlimSkydive feeds visible screen labels and phonetic alternatives into intent resolution and defaults to steady turn-taking, with full-duplex listening opt-in. Short, isolated cross-language commands still trail native audio-token models — noted openly on the roadmap — while core geometry, occlusion, tracking, safety, and state stay isolated in a UI-free Swift module verified by 101 headless checks.</p>
+          <span class="tech-meta">Screen-grounded ASR · steady default · UI-free Swift 6 core</span>
         </article>
       </div>
     </section>
 
-    <!-- Architecture -->
+    <!-- Interactive Architecture Blueprint -->
     <section class="section container" id="architecture">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="arch.eyebrow">System Architecture</p>
-        <h2 data-i18n="arch.title">Closed loop and clean separation of concerns</h2>
-        <p data-i18n="arch.subtitle">Pure domain logic stays decoupled from macOS runtime services. Implementation constants and module details live in ARCHITECTURE.md.</p>
+        <p class="eyebrow" data-i18n="arch.eyebrow">System Blueprint</p>
+        <h2 data-i18n="arch.title">Dual-timescale control loop</h2>
+        <p data-i18n="arch.subtitle">Select a layer to inspect how local real-time execution stays decoupled from interchangeable cloud or local models. Detailed module contracts live in ARCHITECTURE.md.</p>
       </div>
 
-      <div class="arch-high">
-        <div class="arch-label" data-i18n="arch.hlLabel">High-Level Loop</div>
-        <div class="hl-flow">
-          <div class="hl-node">
-            <div class="hl-title" data-i18n="arch.hlUser">User</div>
-            <div class="hl-sub" data-i18n="arch.hlUserSub">Voice / Mouse / Stop</div>
-          </div>
-          <div class="hl-arrow" aria-hidden="true">→</div>
-          <div class="hl-node">
-            <div class="hl-title" data-i18n="arch.hlScreen">Primary Display</div>
-            <div class="hl-sub" data-i18n="arch.hlScreenSub">Frames + semantic tree</div>
-          </div>
-          <div class="hl-arrow" aria-hidden="true">→</div>
-          <div class="hl-node accent">
-            <div class="hl-title" data-i18n="arch.hlPerceive">Local Perception</div>
-            <div class="hl-sub" data-i18n="arch.hlPerceiveSub">AX + OCR + tracking</div>
-          </div>
-          <div class="hl-arrow" aria-hidden="true">→</div>
-          <div class="hl-node accent">
-            <div class="hl-title" data-i18n="arch.hlBrain">Planner</div>
-            <div class="hl-sub" data-i18n="arch.hlBrainSub">Multi-turn + any VLM</div>
-          </div>
-          <div class="hl-arrow" aria-hidden="true">→</div>
-          <div class="hl-node">
-            <div class="hl-title" data-i18n="arch.hlSafety">Gates</div>
-            <div class="hl-sub" data-i18n="arch.hlSafetySub">Safety + confidence</div>
-          </div>
-          <div class="hl-arrow" aria-hidden="true">→</div>
-          <div class="hl-node">
-            <div class="hl-title" data-i18n="arch.hlExec">Execution</div>
-            <div class="hl-sub" data-i18n="arch.hlExecSub">Native input + HUD</div>
-          </div>
-        </div>
-        <div class="hl-return" data-i18n="arch.hlReturn">
-          Feedback: Executed actions immediately update the primary display; spoken stops, double-Esc, or sharp mouse movement reclaim control locally without a cloud round-trip.
-        </div>
+      <div class="arch-toolbar" role="tablist" aria-label="Filter architecture layer">
+        <button class="layer-btn active" type="button" data-layer-filter="all" data-i18n="arch.fAll">All Layers</button>
+        <button class="layer-btn" type="button" data-layer-filter="1" data-i18n="arch.f1">01 · Input</button>
+        <button class="layer-btn" type="button" data-layer-filter="2" data-i18n="arch.f2">02 · Perception</button>
+        <button class="layer-btn" type="button" data-layer-filter="3" data-i18n="arch.f3">03 · Memory &amp; VLM</button>
+        <button class="layer-btn" type="button" data-layer-filter="4" data-i18n="arch.f4">04 · Gates &amp; Exec</button>
+      </div>
+
+      <div class="blueprint-frame">
+        <svg class="arch-svg" id="archSvg" viewBox="0 0 900 314" role="img" aria-label="SlimSkydive dual-timescale architecture blueprint">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+            </marker>
+            <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e" />
+            </marker>
+            <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c" />
+            </marker>
+          </defs>
+
+          <!-- Zone 1: On-Device Fast Loop -->
+          <rect x="12" y="10" width="876" height="156" rx="6" fill="rgba(15,118,110,0.03)" stroke="rgba(15,118,110,0.32)" stroke-dasharray="5 4" />
+          <text class="bp-zone-label bp-zone-accent" x="26" y="28" data-i18n="bp.zoneLocal">SYSTEM 1 · ON-DEVICE · CONTINUOUS (30 FPS)</text>
+
+          <!-- Zone 2: Cloud / Model Slow Loop -->
+          <rect x="12" y="186" width="876" height="116" rx="6" fill="rgba(17,19,21,0.02)" stroke="#c8ccc7" stroke-dasharray="5 4" />
+          <text class="bp-zone-label" x="26" y="205" data-i18n="bp.zoneCloud">SYSTEM 2 · MODEL LAYER · ON-DEMAND (0.5–1.5 HZ)</text>
+
+          <!-- 0ms Preemption Bus -->
+          <path d="M 113 54 L 113 38 L 583 38 L 583 54" fill="none" stroke="#b91c1c" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-red)" />
+          <rect x="275" y="29" width="168" height="16" rx="3" fill="#fbfcfb" />
+          <text class="bp-bus" x="359" y="40" text-anchor="middle" data-i18n="bp.bus">0 ms local stop / takeover</text>
+
+          <!-- Horizontal local edges -->
+          <line x1="198" y1="96" x2="238" y2="96" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)" />
+          <line x1="452" y1="96" x2="492" y2="96" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-teal)" />
+          <line x1="670" y1="96" x2="710" y2="96" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)" />
+
+          <!-- Down/Up edges to System 2 -->
+          <line x1="347" y1="138" x2="347" y2="214" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)" />
+          <text class="bp-edge" x="355" y="180" data-i18n="bp.eTargets">targets + settled state</text>
+
+          <path d="M 113 138 L 113 251 L 236 251" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)" />
+          <text class="bp-edge" x="122" y="244" data-i18n="bp.eVoice">transcript + alts</text>
+
+          <line x1="482" y1="251" x2="532" y2="251" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)" marker-start="url(#arr-teal)" />
+          <text class="bp-edge" x="507" y="241" text-anchor="middle">SSE</text>
+
+          <path d="M 648 214 L 648 180 L 583 180 L 583 142" fill="none" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)" />
+          <text class="bp-edge" x="656" y="180" data-i18n="bp.ePlan">action plan</text>
+
+          <!-- Feedback loop: Execution -> Primary Display (zero crossings) -->
+          <path d="M 793 138 L 793 294 L 60 294 L 60 142" fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="4 3" marker-end="url(#arr)" />
+          <rect x="404" y="286" width="188" height="14" rx="2" fill="#fbfcfb" />
+          <text class="bp-edge" x="498" y="296" text-anchor="middle" data-i18n="bp.eLoop">Display updates close the loop</text>
+
+          <!-- Nodes -->
+          <g class="arch-node" data-layer="1">
+            <rect class="node-box" x="28" y="54" width="170" height="84" rx="5" />
+            <text class="bp-node-title" x="113" y="84" text-anchor="middle" data-i18n="bp.n1t">Input &amp; Isolation</text>
+            <text class="bp-node-sub" x="113" y="103" text-anchor="middle" data-i18n="bp.n1s1">Mic · Primary Display</text>
+            <text class="bp-node-sub" x="113" y="119" text-anchor="middle" data-i18n="bp.n1s2">Physical vs. Synthetic</text>
+          </g>
+
+          <g class="arch-node node-accent" data-layer="2">
+            <rect class="node-box" x="242" y="54" width="210" height="84" rx="5" />
+            <text class="bp-node-title" x="347" y="84" text-anchor="middle" data-i18n="bp.n2t">Perception &amp; Motion</text>
+            <text class="bp-node-sub" x="347" y="103" text-anchor="middle" data-i18n="bp.n2s1">AX · Z-Order CSG · OCR</text>
+            <text class="bp-node-sub" x="347" y="119" text-anchor="middle" data-i18n="bp.n2s2">Flow Tracker · ⊕ Reticle</text>
+          </g>
+
+          <g class="arch-node" data-layer="4">
+            <rect class="node-box" x="496" y="54" width="174" height="84" rx="5" />
+            <text class="bp-node-title" x="583" y="84" text-anchor="middle" data-i18n="bp.n4at">Deterministic Gates</text>
+            <text class="bp-node-sub" x="583" y="103" text-anchor="middle" data-i18n="bp.n4as1">Safety · Confidence</text>
+            <text class="bp-node-sub" x="583" y="119" text-anchor="middle" data-i18n="bp.n4as2">Generation Fence</text>
+          </g>
+
+          <g class="arch-node" data-layer="4">
+            <rect class="node-box" x="714" y="54" width="158" height="84" rx="5" />
+            <text class="bp-node-title" x="793" y="84" text-anchor="middle" data-i18n="bp.n4bt">Execution &amp; HUD</text>
+            <text class="bp-node-sub" x="793" y="103" text-anchor="middle" data-i18n="bp.n4bs1">IME-Immune Input</text>
+            <text class="bp-node-sub" x="793" y="119" text-anchor="middle" data-i18n="bp.n4bs2">Capsule · ⌘D Trace</text>
+          </g>
+
+          <g class="arch-node node-accent" data-layer="3">
+            <rect class="node-box" x="242" y="218" width="240" height="66" rx="5" />
+            <text class="bp-node-title" x="362" y="246" text-anchor="middle" data-i18n="bp.n3at">Causal Session Memory</text>
+            <text class="bp-node-sub" x="362" y="264" text-anchor="middle" data-i18n="bp.n3as">N−1 anchor · receipts · UI diffs</text>
+          </g>
+
+          <g class="arch-node node-accent" data-layer="3">
+            <rect class="node-box" x="538" y="218" width="220" height="66" rx="5" />
+            <text class="bp-node-title" x="648" y="246" text-anchor="middle" data-i18n="bp.n3bt">Streaming Model Router</text>
+            <text class="bp-node-sub" x="648" y="264" text-anchor="middle" data-i18n="bp.n3bs">DeepSeek · Codex · Claude · Ollama</text>
+          </g>
+        </svg>
+      </div>
+
+      <div class="arch-detail-bar" id="archDetail">
+        <strong data-i18n="arch.dAllTitle">ALL LAYERS</strong>
+        <span data-i18n="arch.dAllBody">Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 101 headless checks), decoupled from macOS runtime services in SlimSkydive.</span>
       </div>
 
       <div class="table-wrap">
-        <table>
+        <table class="arch-table">
           <thead>
             <tr>
               <th data-i18n="arch.thLayer">Layer</th>
-              <th data-i18n="arch.thRole">Responsibility</th>
+              <th data-i18n="arch.thPackage">Boundary</th>
+              <th data-i18n="arch.thRole">Technical Responsibility</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
+            <tr data-layer-row="1">
               <td><strong data-i18n="arch.l1">1. Input &amp; Isolation</strong></td>
-              <td data-i18n="arch.r1">Continuous microphone with streaming ASR and screen-context grounding; low-overhead primary-display capture with change gating; physical vs. synthetic input arbitration and emergency stop handling.</td>
+              <td><code>SlimSkydive</code></td>
+              <td data-i18n="arch.r1">Continuous microphone with streaming ASR and screen-context grounding; low-overhead primary-display capture with change gating; OS-level physical vs. synthetic input arbitration and emergency stop.</td>
             </tr>
-            <tr>
+            <tr data-layer-row="2">
               <td><strong data-i18n="arch.l2">2. Perception &amp; Motion</strong></td>
-              <td data-i18n="arch.r2">Accessibility tree with Z-order occlusion geometry; parallel on-device OCR for sparse or canvas UIs; versioned target store; annotated frames with last-click feedback; continuous local motion and continuity tracking.</td>
+              <td><code>Core + Runtime</code></td>
+              <td data-i18n="arch.r2">Accessibility tree clipped against real Z-order occlusion; parallel on-device OCR for sparse/canvas UIs; versioned target store; annotated frames with last-click marker; continuous local motion tracking.</td>
             </tr>
-            <tr>
-              <td><strong data-i18n="arch.l3">3. Planning &amp; Memory</strong></td>
-              <td data-i18n="arch.r3">Bounded multi-turn session state with structured before/after UI diffs and loop suppression; streaming model router supporting DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.</td>
+            <tr data-layer-row="3">
+              <td><strong data-i18n="arch.l3">3. Memory &amp; Planning</strong></td>
+              <td><code>Core + Runtime</code></td>
+              <td data-i18n="arch.r3">Bounded multi-turn state with structured before/after UI diffs and loop suppression; streaming model router covering DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.</td>
             </tr>
-            <tr>
+            <tr data-layer-row="4">
               <td><strong data-i18n="arch.l4">4. Gates &amp; Execution</strong></td>
-              <td data-i18n="arch.r4">Local password refusal and risky-action confirmations; confidence gate against blind clicks; generation-fenced execution; IME-immune native input; click-through capsule HUD and ⌘D trace inspector.</td>
+              <td><code>Core + Runtime</code></td>
+              <td data-i18n="arch.r4">Local password refusal and risky-action confirmation; confidence gate against blind clicks; generation-fenced execution; IME-immune native input; click-through capsule HUD and ⌘D trace inspector.</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- Performance -->
+    <!-- Parallel Critical-Path Timing -->
     <section class="section container" id="benchmarks">
       <div class="section-head">
-        <p class="eyebrow" data-i18n="bench.eyebrow">Performance</p>
-        <h2 data-i18n="bench.title">Typical latency on Apple Silicon</h2>
-        <p data-i18n="bench.subtitle">Measured with the default DeepSeek V4.1 Flash SSE endpoint (thinking disabled). Cloud VLMs run at roughly 0.5–1.5 Hz — well-suited to desktop collaboration and tracked single decisions, not 60 fps reflex games.</p>
+        <p class="eyebrow" data-i18n="bench.eyebrow">Critical-Path Timing</p>
+        <h2 data-i18n="bench.title">How perception disappears behind speech</h2>
+        <p data-i18n="bench.subtitle">Measured on Apple Silicon with DeepSeek V4.1 Flash SSE (thinking disabled). Prewarm overlap while speaking is shown left of 0 ms; cloud VLMs run at ~0.5–1.5 Hz and are not built for 60 fps reflex action games.</p>
       </div>
 
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th data-i18n="bench.thStage">Stage</th>
-              <th class="wf-cell" data-i18n="bench.thRel">Relative</th>
-              <th class="num" data-i18n="bench.thTime">Typical</th>
-              <th data-i18n="bench.thNote">Notes</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td data-i18n="bench.r1">Speech endpoint → final transcript</td>
-              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:8%"></div></div></td>
-              <td class="num">24–67 ms</td>
-              <td data-i18n="bench.n1">Streamed while speaking</td>
-            </tr>
-            <tr>
-              <td data-i18n="bench.r2">Perception (Accessibility + OCR)</td>
-              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:1%"></div></div></td>
-              <td class="num">0 ms</td>
-              <td data-i18n="bench.n2">Prewarmed during speech</td>
-            </tr>
-            <tr>
-              <td data-i18n="bench.r3">Model TTFT + streamed action plan</td>
-              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:68%"></div></div></td>
-              <td class="num">470–675 ms</td>
-              <td data-i18n="bench.n3">Prewarmed connection, compact early-stop output</td>
-            </tr>
-            <tr>
-              <td data-i18n="bench.r4">Safety gate + native actuation</td>
-              <td class="wf-cell"><div class="wf-track"><div class="wf-bar" style="width:28%"></div></div></td>
-              <td class="num">69–260 ms</td>
-              <td data-i18n="bench.n4">Click, hotkey, scroll, or IME-immune text input</td>
-            </tr>
-            <tr class="total-row">
-              <td data-i18n="bench.rTotal">End to end (speech end → action done)</td>
-              <td class="wf-cell"><div class="wf-track"><div class="wf-bar total" style="width:100%"></div></div></td>
-              <td class="num">660–930 ms</td>
-              <td data-i18n="bench.nTotal">Sub-second interactive loop</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="gantt-card">
+        <div class="gantt-head">
+          <div data-i18n="bench.thLane">Critical-Path Track</div>
+          <div class="gantt-axis">
+            <span style="left:7%">−400ms</span>
+            <span class="axis-zero" style="left:35%" data-i18n="bench.axisZero">0ms (end)</span>
+            <span style="left:60%">+350ms</span>
+            <span style="left:82%">+675ms</span>
+            <span style="left:97%">+930</span>
+          </div>
+          <div style="text-align:right" data-i18n="bench.thCost">Added Wait</div>
+        </div>
+
+        <div class="gantt-row">
+          <div class="gantt-name">
+            <span data-i18n="bench.l1">Voice &amp; ASR</span>
+            <small data-i18n="bench.s1">Streamed while speaking</small>
+          </div>
+          <div class="gantt-lane">
+            <div class="gantt-zero"></div>
+            <div class="gantt-bar bar-speaking" style="left:2%;width:33%" data-i18n="bench.speaking">speaking</div>
+            <div class="gantt-bar bar-settle" style="left:35%;width:4.7%"></div>
+          </div>
+          <div class="gantt-val">24–67 ms</div>
+        </div>
+
+        <div class="gantt-row">
+          <div class="gantt-name">
+            <span data-i18n="bench.l2">AX + ANE OCR</span>
+            <small data-i18n="bench.s2">Overlapped prewarm</small>
+          </div>
+          <div class="gantt-lane">
+            <div class="gantt-zero"></div>
+            <div class="gantt-bar bar-prewarm" style="left:9%;width:24%" data-i18n="bench.prewarm">prewarmed</div>
+          </div>
+          <div class="gantt-val accent">0 ms</div>
+        </div>
+
+        <div class="gantt-row">
+          <div class="gantt-name">
+            <span data-i18n="bench.l3">Connection / TLS</span>
+            <small data-i18n="bench.s3">Kept warm before submit</small>
+          </div>
+          <div class="gantt-lane">
+            <div class="gantt-zero"></div>
+            <div class="gantt-bar bar-prewarm" style="left:1.5%;width:21%" data-i18n="bench.warm">warm pool</div>
+          </div>
+          <div class="gantt-val accent">0 ms</div>
+        </div>
+
+        <div class="gantt-row">
+          <div class="gantt-name">
+            <span data-i18n="bench.l4">Model Inference</span>
+            <small data-i18n="bench.s4">TTFT + compact early-stop</small>
+          </div>
+          <div class="gantt-lane">
+            <div class="gantt-zero"></div>
+            <div class="gantt-bar bar-model-split" style="left:39.7%;width:42.5%">
+              <span class="seg-ttft">TTFT</span>
+              <span class="seg-gen">SSE</span>
+            </div>
+          </div>
+          <div class="gantt-val">470–675 ms</div>
+        </div>
+
+        <div class="gantt-row">
+          <div class="gantt-name">
+            <span data-i18n="bench.l5">Gate + Actuation</span>
+            <small data-i18n="bench.s5">Local checks + native input</small>
+          </div>
+          <div class="gantt-lane">
+            <div class="gantt-zero"></div>
+            <div class="gantt-bar bar-exec" style="left:82.2%;width:17.8%">exec</div>
+          </div>
+          <div class="gantt-val">69–260 ms</div>
+        </div>
+
+        <div class="gantt-row total-gantt">
+          <div class="gantt-name">
+            <span data-i18n="bench.lTotal">End to End</span>
+            <small data-i18n="bench.sTotal">Speech end → action done</small>
+          </div>
+          <div class="gantt-lane">
+            <div class="gantt-zero"></div>
+            <div class="gantt-bar bar-total" style="left:35%;width:65%">660–930 ms</div>
+          </div>
+          <div class="gantt-val">660–930 ms</div>
+        </div>
+      </div>
+
+      <div class="gantt-legend">
+        <span><i class="lg-dot lg-prewarm"></i><em style="font-style:normal" data-i18n="bench.lg1">Hidden behind speech (0 ms added)</em></span>
+        <span><i class="lg-dot lg-model"></i><em style="font-style:normal" data-i18n="bench.lg2">Model TTFT</em></span>
+        <span><i class="lg-dot lg-stream"></i><em style="font-style:normal" data-i18n="bench.lg3">Streamed action plan</em></span>
+        <span><i class="lg-dot lg-exec"></i><em style="font-style:normal" data-i18n="bench.lg4">Local gate &amp; native actuation</em></span>
       </div>
     </section>
 
