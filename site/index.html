@@ -4,10 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#ffffff" />
-  <title>SlimSkydive — Open-Source macOS Desktop Co-Pilot</title>
-  <meta name="description" content="A fast, open-source macOS desktop co-pilot in Swift 6. On-device 30 fps perception, occlusion-aware grounding, bounded causal memory, and pluggable models." />
+  <title>SlimSkydive — Open-Source Desktop Co-Pilot</title>
+  <meta name="description" content="A fast, open-source desktop co-pilot in Swift 6. On-device 30 fps perception, occlusion-aware grounding, bounded causal memory, and pluggable models." />
   <link rel="icon" type="image/png" href="assets/logo.png" />
-  <meta property="og:title" content="SlimSkydive — Open-Source macOS Desktop Co-Pilot" />
+  <meta property="og:title" content="SlimSkydive — Open-Source Desktop Co-Pilot" />
   <meta property="og:description" content="Technical schematics, parallel latency breakdown, and unedited 1080p 60 fps recordings." />
   <meta property="og:image" content="assets/debug-panel.jpg" />
   <link rel="stylesheet" href="styles.css" />
@@ -42,11 +42,11 @@
     <!-- Hero -->
     <section class="hero container">
       <div class="hero-kicker">
-        <span data-i18n="hero.badge">v0.9.1 · macOS 14+ · Swift 6 Strict Concurrency · MIT</span>
+        <span data-i18n="hero.badge">v0.9.1 · Swift 6 Strict Concurrency · MIT</span>
       </div>
-      <h1 data-i18n="hero.title">A fast, open-source macOS desktop co-pilot that works with the model of your choice.</h1>
+      <h1 data-i18n="hero.title">A fast, open-source desktop co-pilot that works with the model of your choice.</h1>
       <p class="hero-sub" data-i18n="hero.subtitle">
-        Speak normally or type a request. SlimSkydive watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse. Perception, motion tracking, grounding, and safety run locally on your Mac, leaving the cloud model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or local Ollama.
+        Speak normally or type a request. SlimSkydive watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse. Perception, motion tracking, grounding, and safety run locally on your device, leaving the cloud model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or local Ollama.
       </p>
       <div class="hero-cta">
         <a class="btn btn-primary btn-lg" href="#demos" data-i18n="hero.ctaDemos">Watch 1080p Demos</a>
@@ -259,7 +259,7 @@
         <article class="tech-item">
           <div class="tech-num">01</div>
           <h3 data-i18n="hl.c1t">Observe locally, reason occasionally</h3>
-          <p data-i18n="hl.c1d">Desktops move at 30–60 fps while cloud vision models respond at roughly 0.5–1.5 Hz. SlimSkydive runs continuous observation and motion tracking on the Mac and wakes the model only when you speak or a moving scene settles. The deliberate tradeoff is scope: it excels at desktop work, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.</p>
+          <p data-i18n="hl.c1d">Desktops move at 30–60 fps while cloud vision models respond at roughly 0.5–1.5 Hz. SlimSkydive runs continuous observation and motion tracking on-device and wakes the model only when you speak or a moving scene settles. The deliberate tradeoff is scope: it excels at desktop work, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.</p>
           <span class="tech-meta">System 1 (30 fps local) → System 2 (0.5–1.5 Hz cloud)</span>
         </article>
         <article class="tech-item">
@@ -412,7 +412,7 @@
 
       <div class="arch-detail-bar" id="archDetail">
         <strong data-i18n="arch.dAllTitle">ALL LAYERS</strong>
-        <span data-i18n="arch.dAllBody">Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 101 headless checks), decoupled from macOS runtime services in SlimSkydive.</span>
+        <span data-i18n="arch.dAllBody">Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 101 headless checks), decoupled from platform runtime services in SlimSkydive.</span>
       </div>
 
       <div class="table-wrap">
