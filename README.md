@@ -4,7 +4,7 @@
 
 # SlimSkydive
 
-**A fast, open-source macOS desktop co-pilot that works with the model of your choice.**
+**A fast, open-source desktop co-pilot that works with the model of your choice.**
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)](#architecture)
@@ -20,7 +20,7 @@
 
 ---
 
-SlimSkydive is a native macOS desktop co-pilot built in Swift 6. Start a session, speak normally or type a request, and it watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse.
+SlimSkydive is a native desktop co-pilot built in Swift 6. Start a session, speak normally or type a request, and it watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse.
 
 OpenAI's Skydive showed what real-time desktop assistance feels like when a system stays continuously ready for the next signal, powered by a proprietary model, native audio tokens, and a closed WebRTC pipeline. SlimSkydive brings that same responsiveness to an open client. Perception, motion tracking, grounding, and safety run locally on your Mac, leaving the cloud model free to be swapped between DeepSeek, Codex, OpenAI, Claude, Gemini, or a local Ollama instance.
 
@@ -72,7 +72,7 @@ Most of the interesting work in a desktop assistant happens outside the model pr
 
 ### Observe locally, reason occasionally
 
-A desktop changes at 30 to 60 frames per second, while cloud vision models respond at roughly 0.5 to 1.5 Hz. Streaming every frame to the cloud costs bandwidth and latency and still misses brief visual transitions. SlimSkydive splits the loop in two: continuous frame observation, change detection, and motion tracking run entirely on the Mac, and the cloud model wakes up only when you speak or a moving scene settles. The deliberate tradeoff is scope — this architecture shines on everyday desktop workflows, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.
+A desktop changes at 30 to 60 frames per second, while cloud vision models respond at roughly 0.5 to 1.5 Hz. Streaming every frame to the cloud costs bandwidth and latency and still misses brief visual transitions. SlimSkydive splits the loop in two: continuous frame observation, change detection, and motion tracking run entirely, and the cloud model wakes up only when you speak or a moving scene settles. The deliberate tradeoff is scope — this architecture shines on everyday desktop workflows, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.
 
 ### Refuse to guess when continuity breaks
 
@@ -256,7 +256,7 @@ Grant **Screen Recording** and **Accessibility** in Settings (`⌘,`), plus **Mi
 ```text
 SlimSkydive/
 ├── Sources/SlimSkydiveCore/     # UI-free domain core (geometry, grounding, tracking, safety, state)
-├── Sources/SlimSkydive/         # macOS runtime (capture, perception, voice, router, actuation, HUD)
+├── Sources/SlimSkydive/         # runtime (capture, perception, voice, router, actuation, HUD)
 ├── Sources/SlimSkydiveChecks/   # 101 deterministic headless checks
 ├── docs/RESEARCH.md             # Primary-source study of Skydive and open-source peers
 ├── site/                        # Bilingual project site & unedited demo videos
