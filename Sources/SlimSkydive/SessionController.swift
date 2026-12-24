@@ -35,12 +35,20 @@ private enum UtteranceArbitrationMode {
 ///   to the pure value-type `TurnStateMachine` & `GoalLedger` (`SlimSkydiveCore`).
 /// - Delegates speculative preflight & intra-utterance co-speech clause pipelining to `DuplexVoiceCoordinator`.
 /// - Enforces intra-batch `WindowTopologyFingerprint` modal/window mutation fencing and spatial `SafetyPolicy`.
+struct HUDReply: Identifiable, Equatable {
+    let id = UUID()
+    let label: String
+    let text: String
+    let isWarning: Bool
+}
+
 @MainActor
 final class SessionController: ObservableObject {
     // MARK: - Published HUD State
 
     @Published var draftText = ""
     @Published var statusMessage = "点击「开启实时协作」启动主屏观察与持续语音监听，也可直接在下方输入框打字。"
+    @Published private(set) var readingReply: HUDReply?
     @Published var provider: ProviderKind = .deepSeek
     @Published var modelName = ""
     @Published var customBaseURL = ""
@@ -493,6 +501,7 @@ final class SessionController: ObservableObject {
         syncPhaseToPublishedUI()
         heardTranscript = ""
         lastActionReceipt = ""
+        readingReply = nil
         lastActuatedPoint = nil
         resetActiveTaskMemory()
         causalEpisodeFloorMs = 0
@@ -2199,6 +2208,7 @@ final class SessionController: ObservableObject {
             }
             debugTrace.persistSnapshotIfDebug()
             statusMessage = blockMsg
+            showReadingReply(label: "提醒", text: blockMsg, isWarning: true)
             finishTurnAndDrainOrIdle(terminalStatus: .needsUser, assistantNarration: blockMsg)
             return
         }
@@ -2218,6 +2228,10 @@ final class SessionController: ObservableObject {
             : nil
 
         statusMessage = plan.narration
+        if plan.status == .completed || plan.status == .needsUser || plan.narration.count > 18 {
+            let replyLabel = plan.status == .needsUser ? "需要你确认" : (plan.status == .acting ? "执行说明" : "助手")
+            showReadingReply(label: replyLabel, text: plan.narration, isWarning: plan.status == .needsUser)
+        }
         if let watchToggle = plan.watch {
             setContinuousWatch(watchToggle)
         }
@@ -2275,6 +2289,7 @@ final class SessionController: ObservableObject {
                 debugTrace.logEvent("LOOP_GUARD", "检测到重复/震荡或无效复核动作，自动熔断：\(plan.steps.map(\.summary).joined(separator: " -> "))")
                 debugTrace.persistSnapshotIfDebug()
                 statusMessage = stopMsg
+                showReadingReply(label: "已暂停", text: stopMsg, isWarning: true)
                 finishTurnAndDrainOrIdle(terminalStatus: nil)
                 return
             }
@@ -3338,6 +3353,7 @@ final class SessionController: ObservableObject {
         Stage.record(.modelTurnFailed)
         setActuationPassthrough(false)
         statusMessage = error.localizedDescription
+        showReadingReply(label: "执行中断", text: error.localizedDescription, isWarning: true)
         timeline.record("error", error.localizedDescription, frameID: latestFrame?.id)
         if let tid = traceID {
             debugTrace.updateTurn(tid) { trace in
@@ -3348,6 +3364,19 @@ final class SessionController: ObservableObject {
         }
         debugTrace.logEvent("ERROR", error.localizedDescription)
         finishTurnAndDrainOrIdle(terminalStatus: nil)
+    }
+
+    func dismissReadingReply() {
+        readingReply = nil
+    }
+
+    private func showReadingReply(label: String, text: String, isWarning: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let current = readingReply, current.text == trimmed, current.label == label {
+            return
+        }
+        readingReply = HUDReply(label: label, text: trimmed, isWarning: isWarning)
     }
 
     // MARK: - Helpers

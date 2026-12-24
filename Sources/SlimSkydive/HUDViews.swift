@@ -37,6 +37,7 @@ struct HUDPanelView: View {
                 expandedCardBody
             }
         }
+        .fixedSize()
         .buttonStyle(.plain)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
@@ -64,9 +65,68 @@ struct HUDPanelView: View {
         }
     }
 
-    // MARK: - Compact Dynamic-Island-Style Top-Center Capsule (~420 x 42pt)
+    // MARK: - Expandable Dynamic-Island-Style Top-Center Capsule
+
+    private var hudGradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.085, green: 0.125, blue: 0.148).opacity(0.96),
+                Color(red: 0.048, green: 0.058, blue: 0.078).opacity(0.96),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
 
     private var compactCapsuleBody: some View {
+        let reply = session.readingReply
+        return VStack(spacing: 0) {
+            capsuleControls(reply: reply)
+            if let reply {
+                let text = Text(verbatim: reply.text)
+                    .font(.system(size: 13.5))
+                    .lineSpacing(4)
+                    .foregroundStyle(.white.opacity(0.96))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                // Short replies expand to exact natural height (zero truncation);
+                // long replies scroll smoothly inside the same top-center window.
+                Divider()
+                    .background(.white.opacity(0.10))
+                    .padding(.horizontal, 14)
+                text.hidden()
+                    .frame(maxHeight: 240)
+                    .clipped()
+                    .overlay {
+                        ScrollView {
+                            text.textSelection(.enabled)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .id(reply.id)
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.top, 9)
+                    .padding(.bottom, 13)
+            }
+        }
+        .frame(width: 436)
+        .background {
+            if reply == nil {
+                Capsule().fill(hudGradient)
+            } else {
+                RoundedRectangle(cornerRadius: 20).fill(hudGradient)
+            }
+        }
+        .overlay {
+            if reply == nil {
+                Capsule().strokeBorder(.white.opacity(0.20))
+            } else {
+                RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.20))
+            }
+        }
+    }
+
+    private func capsuleControls(reply: HUDReply?) -> some View {
         HStack(spacing: 9) {
             // Mic toggle + live audio pulse
             Button(action: session.toggleVoice) {
@@ -91,21 +151,38 @@ struct HUDPanelView: View {
             }
             .help(session.isVoiceEnabled ? "点击暂停麦克风" : "点击开启语音监听")
 
-            // Draggable single-line status / live transcript area
+            // Draggable single-line status / live transcript area; tapping opens the full card.
             HStack(spacing: 6) {
                 if session.isWorking {
                     ProgressView()
                         .controlSize(.mini)
                 }
-                Text(compactHeadlineText)
+                Text(verbatim: compactHeaderText(reply: reply))
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(compactHeaderColor(reply: reply))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
             }
             .contentShape(Rectangle())
+            .onTapGesture {
+                session.isHUDTextExpanded = true
+                session.focusTrigger += 1
+            }
+            .help("点击展开完整对话与输入框")
             .modifier(HeaderDragModifier())
+
+            if reply != nil {
+                Button(action: session.dismissReadingReply) {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .padding(5)
+                        .background(.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("收起回复")
+                .help("收起回复")
+            }
 
             if session.isWorking {
                 Button("打断") {
@@ -166,26 +243,25 @@ struct HUDPanelView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .frame(width: 436)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.085, green: 0.125, blue: 0.148).opacity(0.95),
-                    Color(red: 0.048, green: 0.058, blue: 0.078).opacity(0.95),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
-            in: Capsule()
-        )
-        .overlay(Capsule().strokeBorder(.white.opacity(0.20)))
+        .frame(minHeight: 40)
     }
 
-    private var compactHeadlineText: String {
+    private func compactHeaderText(reply: HUDReply?) -> String {
         if session.speechFrozen, !session.heardTranscript.isEmpty {
             return "你 · " + session.heardTranscript
         }
+        if let reply {
+            return reply.label
+        }
         return session.statusMessage
+    }
+
+    private func compactHeaderColor(reply: HUDReply?) -> Color {
+        if session.speechFrozen, !session.heardTranscript.isEmpty {
+            return .white.opacity(0.95)
+        }
+        guard let reply else { return .white.opacity(0.95) }
+        return reply.isWarning ? warnAmber : accentTeal
     }
 
     // MARK: - Expanded Launcher / Text Input / Guardrail Card
@@ -372,20 +448,62 @@ struct HUDPanelView: View {
                 }
             }
 
-            // Assistant Narration & Status Box
-            HStack(alignment: .top, spacing: 8) {
-                if session.isWorking {
-                    ProgressView()
-                        .controlSize(.small)
-                        .padding(.top, 2)
+            // Assistant Narration & Status Box (full auto-sizing height up to 220pt scrollable)
+            VStack(alignment: .leading, spacing: 6) {
+                if let reply = session.readingReply, reply.text != session.statusMessage {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(reply.label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(reply.isWarning ? warnAmber : accentTeal)
+                            Spacer()
+                            Button(action: session.dismissReadingReply) {
+                                Image(systemName: "xmark")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .help("清除此条回复")
+                        }
+                        let replyView = Text(verbatim: reply.text)
+                            .font(.callout)
+                            .lineSpacing(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        replyView.hidden()
+                            .frame(maxHeight: 200)
+                            .clipped()
+                            .overlay {
+                                ScrollView {
+                                    replyView.textSelection(.enabled)
+                                }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .id(reply.id)
+                            }
+                    }
+                    .padding(10)
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                 }
-                ScrollView {
-                    Text(session.statusMessage)
+                HStack(alignment: .top, spacing: 8) {
+                    if session.isWorking {
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(.top, 2)
+                    }
+                    let statusView = Text(verbatim: session.statusMessage)
                         .font(.callout)
-                        .textSelection(.enabled)
+                        .lineSpacing(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    statusView.hidden()
+                        .frame(maxHeight: 220)
+                        .clipped()
+                        .overlay {
+                            ScrollView {
+                                statusView.textSelection(.enabled)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
                 }
-                .frame(height: session.statusMessage.count > 64 ? 66 : 36)
             }
 
             // Manual Full-Duplex Switch Reminder Card

@@ -70,6 +70,8 @@ enum InstalledAppCatalog {
         [
             "/Applications",
             "/System/Applications",
+            // macOS can hide the /Applications alias while keeping the actual system app visible.
+            "/System/Cryptexes/App/System/Applications",
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path,
         ]
     }
@@ -538,18 +540,18 @@ final class ObservationHandleStore: @unchecked Sendable {
 
     func appHasOnScreenPrimaryWindow(pid: pid_t, geometry: CaptureGeometry) -> Bool {
         guard pid != getpid() else { return false }
-        return Self.onScreenPrimaryWindows(geometry: geometry).contains { $0.pid == pid }
+        return Self.topmostOnScreenPrimaryWindow(ofPID: pid, geometry: geometry) != nil
     }
 
     func resolveTargetApp(geometry: CaptureGeometry) -> NSRunningApplication? {
         let ownPID = getpid()
         let primaryWins = Self.onScreenPrimaryWindows(geometry: geometry)
 
-        // Accept `NSWorkspace.shared.frontmostApplication` ONLY if it actually owns a visible window on the Primary Display!
-        // Never hijack observation/hotkeys onto a Secondary-Monitor app (e.g. IDE/chat window clicked on Monitor 2/3).
+        // Accept `NSWorkspace.shared.frontmostApplication` ONLY if it actually owns a substantive workspace window on the Primary Display!
+        // Never hijack observation/hotkeys onto a Secondary-Monitor app (or be fooled by a tiny helper window).
         if let front = NSWorkspace.shared.frontmostApplication,
             front.processIdentifier != ownPID,
-            primaryWins.contains(where: { $0.pid == front.processIdentifier })
+            Self.topmostOnScreenPrimaryWindow(ofPID: front.processIdentifier, geometry: geometry) != nil
         {
             recordExternalFrontApp(pid: front.processIdentifier)
             return front
@@ -1667,22 +1669,22 @@ final class ObservationHandleStore: @unchecked Sendable {
         return ""
     }
 
-    private static func copyValue(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    static func copyValue(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
         return value
     }
 
-    private static func copyString(_ element: AXUIElement, _ key: String) -> String? {
+    static func copyString(_ element: AXUIElement, _ key: String) -> String? {
         copyValue(element, key) as? String
     }
 
-    private static func copyElement(_ element: AXUIElement, _ key: String) -> AXUIElement? {
+    static func copyElement(_ element: AXUIElement, _ key: String) -> AXUIElement? {
         guard let v = copyValue(element, key), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
         return (v as! AXUIElement)
     }
 
-    private static func copyArray(_ element: AXUIElement, _ key: String) -> [AXUIElement]? {
+    static func copyArray(_ element: AXUIElement, _ key: String) -> [AXUIElement]? {
         copyValue(element, key) as? [AXUIElement]
     }
 
@@ -1692,7 +1694,7 @@ final class ObservationHandleStore: @unchecked Sendable {
         return (names as? [String]) ?? []
     }
 
-    private static func copyBounds(_ element: AXUIElement) -> CGRect? {
+    static func copyBounds(_ element: AXUIElement) -> CGRect? {
         guard let posVal = copyValue(element, kAXPositionAttribute), CFGetTypeID(posVal) == AXValueGetTypeID(),
             let sizeVal = copyValue(element, kAXSizeAttribute), CFGetTypeID(sizeVal) == AXValueGetTypeID()
         else { return nil }

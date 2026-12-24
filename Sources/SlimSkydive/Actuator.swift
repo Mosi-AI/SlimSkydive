@@ -505,44 +505,7 @@ actor DesktopActuator {
         guard let appURL = Self.resolveInstalledApp(named: name) else {
             throw SlimSkydiveError("未在系统中找到本地应用「\(name)」（若这是网站、在线工具或网页小游戏，请改用 open_url 打开对应网址或搜索页）。")
         }
-        guard gate.admitStep(ticket, condition: !Task.isCancelled) else {
-            throw CancellationError()
-        }
-        let defocus = defocusHUDCallback
-        let targetBundleID = Bundle(url: appURL)?.bundleIdentifier
-        await MainActor.run {
-            defocus()
-            if let targetBundleID {
-                NSApp.yieldActivation(toApplicationWithBundleIdentifier: targetBundleID)
-            }
-        }
-        let wasAlreadyRunningOnPrimary = axInspector.appHasOnScreenPrimaryWindow(
-            pid: NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.resolvingSymlinksInPath() == appURL.resolvingSymlinksInPath() })?.processIdentifier ?? -1,
-            geometry: geometry
-        )
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        let runningApp = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-        axInspector.recordExternalFrontApp(pid: runningApp.processIdentifier)
-        await yieldAndActivate(runningApp)
-        await awaitApplicationActivationEvent(targetPID: runningApp.processIdentifier, maxWaitMs: wasAlreadyRunningOnPrimary ? 110 : 240)
-
-        // Decision #1: If the explicitly requested app's active window opened on a secondary monitor,
-        // move and resize ONLY that active window into the Primary Display's visible work area.
-        let relocated: Bool
-        if axInspector.appHasOnScreenPrimaryWindow(pid: runningApp.processIdentifier, geometry: geometry) {
-            relocated = false
-        } else {
-            relocated = await axInspector.relocateActiveWindowToPrimaryIfNeeded(
-                pid: runningApp.processIdentifier,
-                geometry: geometry
-            )
-        }
-        Stage.record(.stepExecuted)
-        let displayName = runningApp.localizedName ?? appURL.deletingPathExtension().lastPathComponent
-        return relocated
-            ? "已打开「\(displayName)」并将活动窗口归位至主屏"
-            : "已在主屏激活「\(displayName)」"
+        return try await launch(appURL, opening: nil, ticket: ticket, gate: gate, geometry: geometry)
     }
 
     private func performOpenURL(
@@ -551,54 +514,61 @@ actor DesktopActuator {
         gate: ActionGate,
         geometry: CaptureGeometry
     ) async throws -> String {
-        guard let url = URL(string: rawURL) else {
-            throw SlimSkydiveError("URL 格式无效。")
+        guard let url = URL(string: rawURL), let browser = NSWorkspace.shared.urlForApplication(toOpen: url) else {
+            throw SlimSkydiveError("未找到可验证的链接处理应用。")
         }
-        guard gate.admitStep(ticket, condition: !Task.isCancelled) else {
-            throw CancellationError()
-        }
+        return try await launch(browser, opening: url, ticket: ticket, gate: gate, geometry: geometry)
+    }
+
+    private func launch(
+        _ appURL: URL,
+        opening url: URL?,
+        ticket: ActionGate.Ticket,
+        gate: ActionGate,
+        geometry: CaptureGeometry
+    ) async throws -> String {
+        try requireAccessibility()
+        guard await gate.awaitReady(ticket) else { throw CancellationError() }
         let defocus = defocusHUDCallback
-        var relocated = false
-
-        if let browserURL = NSWorkspace.shared.urlForApplication(toOpen: url) {
-            let browserBundleID = Bundle(url: browserURL)?.bundleIdentifier
-            await MainActor.run {
-                defocus()
-                if let browserBundleID {
-                    NSApp.yieldActivation(toApplicationWithBundleIdentifier: browserBundleID)
-                }
-            }
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            let runningBrowser = try await NSWorkspace.shared.open([url], withApplicationAt: browserURL, configuration: config)
-            axInspector.recordExternalFrontApp(pid: runningBrowser.processIdentifier)
-            await yieldAndActivate(runningBrowser)
-            await awaitApplicationActivationEvent(targetPID: runningBrowser.processIdentifier, maxWaitMs: 240)
-            if !axInspector.appHasOnScreenPrimaryWindow(pid: runningBrowser.processIdentifier, geometry: geometry) {
-                relocated = await axInspector.relocateActiveWindowToPrimaryIfNeeded(
-                    pid: runningBrowser.processIdentifier,
-                    geometry: geometry
-                )
-            }
-        } else {
-            await MainActor.run {
-                defocus()
-                _ = NSWorkspace.shared.open(url)
-            }
-            try? await Task.sleep(for: .milliseconds(260))
-            if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
-                axInspector.recordExternalFrontApp(pid: front.processIdentifier)
-                relocated = await axInspector.relocateActiveWindowToPrimaryIfNeeded(
-                    pid: front.processIdentifier,
-                    geometry: geometry
-                )
-            }
+        let bundleID = Bundle(url: appURL)?.bundleIdentifier
+        try await MainActor.run {
+            guard gate.admitStep(ticket, condition: !Task.isCancelled) else { throw CancellationError() }
+            defocus()
+            if let bundleID { NSApp.yieldActivation(toApplicationWithBundleIdentifier: bundleID) }
         }
-
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        guard PrimaryScreen.matches(geometry) else { throw PrimaryWindowFailure.displayChanged }
+        guard gate.admitStep(ticket, condition: !Task.isCancelled) else { throw CancellationError() }
+        var preCreatedNewWindow = false
+        if url != nil,
+            let existing = NSWorkspace.shared.runningApplications.first(where: {
+                $0.bundleURL?.resolvingSymlinksInPath() == appURL.resolvingSymlinksInPath()
+            }),
+            !axInspector.appHasOnScreenPrimaryWindow(pid: existing.processIdentifier, geometry: geometry)
+        {
+            let existingWS = PrimaryWorkspace(geometry: geometry, pid: existing.processIdentifier)
+            preCreatedNewWindow = try await existingWS.prepareNewWindowIfOffPrimaryFullscreen(ticket: ticket, gate: gate)
+        }
+        Stage.record(.launchRequested)
+        let app: NSRunningApplication
+        if let url {
+            app = try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config)
+        } else {
+            app = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+        }
+        axInspector.recordExternalFrontApp(pid: app.processIdentifier)
+        guard await gate.awaitReady(ticket) else { throw CancellationError() }
+        let workspace = PrimaryWorkspace(geometry: geometry, pid: app.processIdentifier)
+        let outcome = try await workspace.placeAfterLaunch(ticket: ticket, gate: gate)
+        guard gate.isValid(ticket), !Task.isCancelled else { throw CancellationError() }
         Stage.record(.stepExecuted)
-        return relocated
-            ? "已在主屏打开链接 \(rawURL.prefix(50))（浏览器窗口已从副屏归位主屏）"
-            : "已打开链接 \(rawURL.prefix(50))"
+        let displayName = app.localizedName ?? appURL.deletingPathExtension().lastPathComponent
+        let action = url == nil ? "已激活「\(displayName)」" : "链接已交给「\(displayName)」"
+        if preCreatedNewWindow || outcome == .createdNewOnPrimary {
+            return action + "，已在主屏新建窗口（未打扰副屏全屏窗口）"
+        }
+        return action + (outcome == .movedToPrimary ? "，已将活动窗口移至主屏" : "，已确认活动窗口在主屏")
     }
 
     static func resolveInstalledApp(named query: String) -> URL? {

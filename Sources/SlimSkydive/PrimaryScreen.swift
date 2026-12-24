@@ -12,6 +12,17 @@ enum PrimaryScreen {
         CGDisplayBounds(CGMainDisplayID())
     }
 
+    static func matches(_ geometry: CaptureGeometry) -> Bool {
+        let id = displayID
+        // Display sleep can leave both the ID and frame unchanged. Close the
+        // dispatch window before the workspace sleep notification is handled.
+        return matches(geometry, id: id, frame: CGDisplayBounds(id), asleep: CGDisplayIsAsleep(id) != 0)
+    }
+
+    static func matches(_ geometry: CaptureGeometry, id: CGDirectDisplayID, frame: CGRect, asleep: Bool) -> Bool {
+        !asleep && id != 0 && id == geometry.displayID && frame == geometry.quartzFrame
+    }
+
     @MainActor
     static var nsScreen: NSScreen? {
         let id = CGMainDisplayID()

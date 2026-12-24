@@ -719,45 +719,6 @@ actor AXInspector {
         try handleStore.invokeMenuCommand(path: path, geometry: geometry)
     }
 
-    /// Rule #1: Only called when the user explicitly opens/switches to an app (`open_app`).
-    /// If that app's active window currently resides on a secondary display (or overhangs outside the primary display),
-    /// moves and resizes ONLY that active window into the primary display's visible work area.
-    /// Never touches any other window on any secondary display.
-    func relocateActiveWindowToPrimaryIfNeeded(pid: pid_t, geometry: CaptureGeometry) async -> Bool {
-        guard AXIsProcessTrusted(), pid != getpid() else { return false }
-        let axApp = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(axApp, 0.2)
-
-        for _ in 0..<22 {
-            if Task.isCancelled { return false }
-            if let win = activeStandardWindow(of: axApp),
-                let rect = copyBounds(win)
-            {
-                if geometry.containsWindow(rect) {
-                    return false
-                }
-                guard let dest = geometry.relocationDestinationIfOffPrimary(for: rect) else {
-                    return false
-                }
-                var targetSize = dest.size
-                var targetOrigin = dest.origin
-                if dest.size != rect.size, let axSize = AXValueCreate(.cgSize, &targetSize) {
-                    _ = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, axSize)
-                }
-                if let axPos = AXValueCreate(.cgPoint, &targetOrigin) {
-                    _ = AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, axPos)
-                }
-                if let axSize = AXValueCreate(.cgSize, &targetSize) {
-                    _ = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, axSize)
-                }
-                Stage.record(.windowRelocatedToPrimary)
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(90))
-        }
-        return false
-    }
-
     // MARK: - Internal AX Helpers
 
     private func traverseWindowRoots(
