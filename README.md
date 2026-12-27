@@ -6,8 +6,6 @@
 
 **A fast, open-source desktop co-pilot that works with the model of your choice.**
 
-[![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#quick-start)
-[![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)](#architecture)
 [![Checks](https://img.shields.io/badge/Headless%20Checks-124%20passing-10B981?style=flat-square)](#quick-start)
 [![Demos](https://img.shields.io/badge/Live%20Demos-1080p-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/#demos)
 [![Release](https://img.shields.io/badge/Release-v0.9.1-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1)
@@ -21,9 +19,9 @@
 
 ---
 
-SlimSkydive is a native desktop co-pilot built in Swift 6. Start a session, speak normally (in English or Chinese) or type a request, and it watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse.
+SlimSkydive is a native, open-source desktop co-pilot designed for sub-second interaction. Start a session, speak normally (in English or Chinese) or type a request, and it watches your display, understands what is on screen, and works beside you — while stepping out of the way the instant you speak over it or grab the mouse.
 
-OpenAI's Skydive showed what real-time desktop assistance feels like when a system stays continuously ready for the next signal, powered by a proprietary model, native audio tokens, and a closed WebRTC pipeline. SlimSkydive brings that same responsiveness to an open client. Perception, motion tracking, grounding, and safety run locally on your Mac, supporting both native streaming tool calling (GUI + bounded local workspace tools) and a strict `--gui-only` pure-visual mode, while leaving the model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or a local Ollama instance.
+OpenAI's Skydive showed what real-time desktop assistance feels like when a system stays continuously ready for the next signal, powered by a proprietary model, native audio tokens, and a closed WebRTC pipeline. SlimSkydive brings that same responsiveness to an open, model-agnostic client. Perception, motion tracking, grounding, and safety run locally on your device, supporting both native streaming tool calling (GUI + bounded local workspace tools) and a strict `--gui-only` pure-visual mode, while leaving the model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or a local Ollama instance.
 
 ---
 
@@ -86,7 +84,7 @@ A desktop updates at 30 to 60 fps while cloud vision models respond at roughly 0
 
 ### 2. Ground structurally, verify visually
 
-Raw pixel coordinates drift across displays and small text; pure Accessibility trees disappear inside canvases, games, and custom-drawn apps. SlimSkydive merges both behind one numbered target model (`#ID`): Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface, on-device OCR and visual targeting seamlessly cover sparse or custom-drawn UIs, and tiny targets zoom in before clicking. Every subsequent frame also marks where the last pointer action landed (`⊕`), letting the model self-correct visually.
+Raw pixel coordinates drift across displays and small text; pure Accessibility trees disappear inside canvases, games, and custom-drawn apps. SlimSkydive merges both behind one numbered target model (`#ID`): Accessibility elements are clipped against real window occlusion to find each control's largest clickable surface, on-device OCR and visual targeting seamlessly cover sparse or custom-drawn UIs, and tiny targets zoom in before clicking. Every subsequent frame also marks where the last pointer action landed (`⊕`), letting the model self-correct visually.
 
 ### 3. Unify GUI and local tools in one loop
 
@@ -102,7 +100,7 @@ Vision models rarely say *"I lost track."* When an animation blurs, frames drop,
 
 ### 6. Keep the human ahead of every action
 
-Monotonic generation fences invalidate stale plans the instant the screen or your intent shifts. Physical input is tagged separately from synthetic events at the OS level, so voice stops, double-`Esc`, or a sharp move of the mouse take over locally with zero network round-trip. Strict primary-display isolation (moving off-screen target windows onto the main display without disturbing secondary full-screen spaces), bilingual screen-grounded voice, local credential refusal, and risky-action confirmation all build on a UI-free Swift 6 core verified by **124 deterministic headless checks**.
+Monotonic generation fences invalidate stale plans the instant the screen or your intent shifts. Physical input is tagged separately from synthetic events at the OS level, so voice stops, double-`Esc`, or a sharp move of the mouse take over locally with zero network round-trip. Strict primary-display isolation, bilingual screen-grounded voice, local credential refusal, and risky-action confirmation all build on a UI-free core module verified by **124 deterministic headless checks**.
 
 ---
 
@@ -135,7 +133,7 @@ flowchart LR
 flowchart TB
     subgraph Input["1. Input & Primary-Display Isolation"]
         Mic["Microphone"] --> Voice["Bilingual Streaming ASR & Screen Grounding"]
-        Display["Mac Primary Display"] --> Capture["Screen Stream & Primary Workspace Guard"]
+        Display["Primary Display"] --> Capture["Screen Stream & Workspace Guard"]
         Phys["Physical Input / Emergency Stop"] --> Arbiter["Physical vs. Synthetic Arbiter"]
     end
 
@@ -188,7 +186,7 @@ Implementation constants, coordinate schemas, and module-by-module details live 
 
 ## Performance
 
-Measured on **Apple Silicon** with the default **DeepSeek V4.1 Flash** SSE endpoint (`thinking: disabled`):
+Measured on **local desktop hardware** with the default **DeepSeek V4.1 Flash** SSE endpoint (`thinking: disabled`):
 
 | Stage | Typical Latency | Notes |
 |---|---:|---|
@@ -216,7 +214,7 @@ open /Applications/SlimSkydive.app --args --debug
 
 ### Build from Source
 
-Requires **macOS 14.0+** (Apple Silicon recommended; macOS 26+ enables native `SpeechAnalyzer`) and **Swift 6.0+**.
+The current reference client ships for **macOS 14.0+** (multi-platform clients are on the roadmap).
 
 ```bash
 git clone https://github.com/Mosi-AI/SlimSkydive.git
@@ -239,7 +237,7 @@ To keep Screen Recording and Accessibility permissions across local rebuilds, si
 
 ### Choose a Model
 
-Store API keys in **Settings (`⌘,`)** (macOS Keychain) or via environment variables / `~/.env`. Secrets are never written to logs or traces.
+Store API keys in **Settings (`⌘,`)** (OS keychain) or via environment variables / `~/.env`. Secrets are never written to logs or traces.
 
 | Provider | Model | Auth | Notes |
 |---|---|---|---|
@@ -265,7 +263,7 @@ Grant **Screen Recording** and **Accessibility** in Settings (`⌘,`), plus **Mi
 ```text
 SlimSkydive/
 ├── Sources/SlimSkydiveCore/     # UI-free domain core (geometry, grounding, tool schemas, streaming JSON, tracking, safety, memory, state)
-├── Sources/SlimSkydive/         # macOS runtime (primary-display isolation, capture, AX + self-healing OCR, voice, router, workspace tools, actuation, HUD)
+├── Sources/SlimSkydive/         # Desktop runtime (capture, AX + OCR, voice, router, workspace tools, actuation, HUD)
 ├── Sources/SlimSkydiveChecks/   # 124 deterministic headless checks
 ├── docs/RESEARCH.md             # Primary-source study of Skydive and open-source peers
 ├── site/                        # Bilingual project site & unedited demo videos
@@ -276,6 +274,7 @@ SlimSkydive/
 
 ## Roadmap
 
+- **Multi-platform desktop clients** — Expand beyond the initial desktop reference client to support multiple operating systems while sharing the same core architecture.
 - **Native WebRTC Realtime provider** — Connect directly to end-to-end audio/video models via RTP and DataChannel while reusing local grounding and actuation.
 - **Pluggable local policies** — Extend on-device continuous observation toward low-latency reflex control loops.
 - **Stronger short-utterance Mandarin ASR** — Evaluate short-form dictation and optional local or cloud speech backends alongside Apple Speech.

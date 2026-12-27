@@ -4,10 +4,8 @@
 
 # SlimSkydive
 
-**开源、原生的 macOS 实时桌面协作助手——自由选择你信任的模型。**
+**开源、原生的实时桌面协作助手——自由选择你信任的模型。**
 
-[![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#快速开始)
-[![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)](#系统架构)
 [![核心自检](https://img.shields.io/badge/核心自检-124%20项通过-10B981?style=flat-square)](#快速开始)
 [![在线演示](https://img.shields.io/badge/在线演示-1080p-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/#demos)
 [![Release](https://img.shields.io/badge/Release-v0.9.1-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1)
@@ -21,9 +19,9 @@
 
 ---
 
-SlimSkydive 是一个用 Swift 6 打造的原生 macOS 桌面协作助手。打开会话后，它持续听你说话（支持中英双语）、观察你的主屏幕，以亚秒级的响应与你并肩操作电脑；当你随时开口改口或挪动鼠标时，它会立刻让出控制权。
+SlimSkydive 是一个面向亚秒级实时交互打造的开源原生桌面协作助手。打开会话后，它持续听你说话（支持中英双语）、观察你的屏幕，以亚秒级的响应与你并肩操作电脑；当你随时开口改口或挪动鼠标时，它会立刻让出控制权。
 
-OpenAI 的 Skydive 让人看到了实时桌面助手的真正潜力：让系统始终准备好处理下一条信息，而不是一问一答地轮流等待。它依靠专有模型、原生音频 Token 和封闭的 WebRTC 管线做到了这一点。SlimSkydive 选择把这份实时性做进一个开放的客户端里——感知、运动追踪、界面定位和安全护栏全部留在 Mac 本机，同时支持原生流式 Tool Calling（GUI + 受限本地工具混合模式）与严格的 `--gui-only` 纯视觉模式，云端模型可以随时在 DeepSeek、Codex、OpenAI、Claude、Gemini 或本地 Ollama 之间切换。
+OpenAI 的 Skydive 让人看到了实时桌面助手的真正潜力：让系统始终准备好处理下一条信息，而不是一问一答地轮流等待。它依靠专有模型、原生音频 Token 和封闭的 WebRTC 管线做到了这一点。SlimSkydive 选择把这份实时性做进一个开放、不绑定模型的客户端里——感知、运动追踪、界面定位和安全护栏全部留在本机，同时支持原生流式 Tool Calling（GUI + 受限本地工具混合模式）与严格的 `--gui-only` 纯视觉模式，云端模型可以随时在 DeepSeek、Codex、OpenAI、Claude、Gemini 或本地 Ollama 之间切换。
 
 ---
 
@@ -82,11 +80,11 @@ OpenAI 的 Skydive 让人看到了实时桌面助手的真正潜力：让系统�
 
 ### 1. 观察留在本地，推理按需唤醒
 
-桌面画面以每秒 30 到 60 帧变化，而云端视觉模型的决策频率约在 0.5 到 1.5 Hz。把所有画面都推上云端既耗带宽又添延迟，仍会错过转瞬即逝的变化。SlimSkydive 将闭环拆成两层：采集、变化检测与运动追踪全部留在 Mac 本机持续运行，云端模型只在你开口、动态停稳或界面切屏时唤醒一次——专为日常桌面协作、多步业务流和连续视觉判断打造，而非 60 fps 的高频反射动作游戏。
+桌面画面以每秒 30 到 60 帧变化，而云端视觉模型的决策频率约在 0.5 到 1.5 Hz。把所有画面都推上云端既耗带宽又添延迟，仍会错过转瞬即逝的变化。SlimSkydive 将闭环拆成两层：采集、变化检测与运动追踪全部留在本机持续运行，云端模型只在你开口、动态停稳或界面切屏时唤醒一次——专为日常桌面协作、多步业务流和连续视觉判断打造，而非 60 fps 的高频反射动作游戏。
 
 ### 2. 结构化定位优先，视觉兜底与纠偏
 
-纯靠像素坐标容易在缩放、重叠窗口和小字号上漂移；只靠无障碍树，一遇到画布、游戏或自绘软件就寸步难行。SlimSkydive 把两者统一到同一套编号目标模型（`#ID`）之下：无障碍元素结合真实 WindowServer 遮挡算出最大可点区域，遇到稀疏或自绘界面时由端侧 OCR 与视觉定位无缝补位，太小的目标先放大再点。下一帧还会标出上一拍点击的真实落点（`⊕`），让模型一眼看出偏差并自己修回来。
+纯靠像素坐标容易在缩放、重叠窗口和小字号上漂移；只靠无障碍树，一遇到画布、游戏或自绘软件就寸步难行。SlimSkydive 把两者统一到同一套编号目标模型（`#ID`）之下：无障碍元素结合真实窗口遮挡算出最大可点区域，遇到稀疏或自绘界面时由端侧 OCR 与视觉定位无缝补位，太小的目标先放大再点。下一帧还会标出上一拍点击的真实落点（`⊕`），让模型一眼看出偏差并自己修回来。
 
 ### 3. GUI 操控与本地工具统一编排
 
@@ -102,7 +100,7 @@ OpenAI 的 Skydive 让人看到了实时桌面助手的真正潜力：让系统�
 
 ### 6. 让人的控制权永远排在最前
 
-单调递增的代际标记会在画面变化或用户改口时立刻作废过期计划；系统层将物理键鼠与合成事件独立标识，确保助手绝不误打断自己，而开口喊停、双击 `Esc` 或大幅移鼠都能在本地 **0 ms 接管**。严格主屏隔离（跨屏应用自动归位至主屏，不打扰副屏全屏窗口）、中英双语屏幕语境语音、本机凭据拒填与高危确认，全部建立在零 UI 依赖的 Swift 6 领域核心之上，由 **124 项确定的无界面检查**守住。
+单调递增的代际标记会在画面变化或用户改口时立刻作废过期计划；系统层将物理键鼠与合成事件独立标识，确保助手绝不误打断自己，而开口喊停、双击 `Esc` 或大幅移鼠都能在本地 **0 ms 接管**。严格工作区隔离、中英双语屏幕语境语音、本机凭据拒填与高危确认，全部建立在零 UI 依赖的核心引擎之上，由 **124 项确定的无界面检查**守住。
 
 ---
 
@@ -113,7 +111,7 @@ OpenAI 的 Skydive 让人看到了实时桌面助手的真正潜力：让系统�
 ```mermaid
 flowchart LR
     User["用户（双语语音 / 键鼠 / 急停）"]
-    Screen["Mac 主屏"]
+    Screen["主屏幕"]
     S1["端侧感知与 30 fps 追踪"]
     S2["双层记忆与工具调用规划（任意 VLM）"]
     Gate["安全、置信、防循环与代际门控"]
@@ -135,7 +133,7 @@ flowchart LR
 flowchart TB
     subgraph Input["1. 输入与主屏隔离"]
         Mic["麦克风"] --> Voice["中英双语流式 ASR 与屏幕消歧"]
-        Display["Mac 主屏"] --> Capture["屏流采集与主屏工作区守护"]
+        Display["主屏幕"] --> Capture["屏流采集与工作区守护"]
         Phys["物理键鼠 / 急停"] --> Arbiter["物理与合成输入仲裁"]
     end
 
@@ -188,7 +186,7 @@ flowchart TB
 
 ## 性能表现
 
-在 **Apple Silicon Mac** 上搭配默认 **DeepSeek V4.1 Flash** SSE 接口（`thinking: disabled`）的典型实测表现：
+在**本地桌面端**搭配默认 **DeepSeek V4.1 Flash** SSE 接口（`thinking: disabled`）的典型实测表现：
 
 | 阶段 | 典型耗时 | 说明 |
 |---|---:|---|
@@ -216,7 +214,7 @@ open /Applications/SlimSkydive.app --args --debug
 
 ### 从源码编译
 
-需要 **macOS 14.0+**（推荐 Apple Silicon；macOS 26+ 支持原生 `SpeechAnalyzer`）以及 **Swift 6.0+**。
+当前首个参考客户端支持 **macOS 14.0+**（多端客户端正在规划中）。
 
 ```bash
 git clone https://github.com/Mosi-AI/SlimSkydive.git
@@ -239,7 +237,7 @@ open ./dist/SlimSkydive.app --args --gui-only --debug
 
 ### 配置模型
 
-在**设置（`⌘,`）**中填入 API Key（加密保存于 macOS 钥匙串），或通过环境变量 / `~/.env` 提供；密钥不会写入任何日志或 Trace。
+在**设置（`⌘,`）**中填入 API Key（加密保存于系统钥匙串），或通过环境变量 / `~/.env` 提供；密钥不会写入任何日志或 Trace。
 
 | 供应商 | 模型 | 鉴权 | 说明 |
 |---|---|---|---|
@@ -265,7 +263,7 @@ open ./dist/SlimSkydive.app --args --gui-only --debug
 ```text
 SlimSkydive/
 ├── Sources/SlimSkydiveCore/     # 零 UI 领域核心（几何、定位、工具契约、流式 JSON、追踪、安全、记忆与状态）
-├── Sources/SlimSkydive/         # macOS 运行时（主屏隔离、采集、AX + 自愈 OCR、语音、路由、本地工具、执行与 HUD）
+├── Sources/SlimSkydive/         # 桌面运行时（采集、AX + OCR、语音、路由、本地工具、执行与 HUD）
 ├── Sources/SlimSkydiveChecks/   # 124 项确定的无界面检查
 ├── docs/RESEARCH.md             # Skydive 与同类开源项目的一手研究笔记
 ├── site/                        # 双语项目官网与未剪辑演示视频
@@ -276,6 +274,7 @@ SlimSkydive/
 
 ## 后续方向
 
+- **多平台桌面客户端**：在保持同一核心架构的前提下，从首个参考客户端逐步扩展至更多操作系统。
 - **原生 WebRTC Realtime 接入**：面向端到端原生音视频模型开放 RTP 与 DataChannel 通道，复用现有的定位和执行底座。
 - **可扩展的本地控制策略**：把端侧连续观测进一步延伸到更低延迟的本地反射控制环。
 - **更准的中文短口令识别**：评估短句听写与可选的本地/云端中文语音后端。

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#ffffff" />
   <title>SlimSkydive — Open-Source Desktop Co-Pilot</title>
-  <meta name="description" content="A fast, open-source desktop co-pilot in Swift 6. On-device 30 fps perception, occlusion-aware grounding, durable cross-task memory, streaming tool calling, and pluggable models." />
+  <meta name="description" content="A fast, open-source desktop co-pilot. On-device 30 fps perception, occlusion-aware grounding, durable cross-task memory, streaming tool calling, and pluggable models." />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <meta property="og:title" content="SlimSkydive — Open-Source Desktop Co-Pilot" />
   <meta property="og:description" content="Technical schematics, parallel latency breakdown, and six unedited 1080p desktop recordings." />
@@ -42,7 +42,7 @@
     <!-- Hero -->
     <section class="hero container">
       <div class="hero-kicker">
-        <span data-i18n="hero.badge">v0.9.1 · Swift 6 Strict Concurrency · MIT</span>
+        <span data-i18n="hero.badge">v0.9.1 · Native Core · MIT</span>
       </div>
       <h1 data-i18n="hero.title">A fast, open-source desktop co-pilot that works with the model of your choice.</h1>
       <p class="hero-sub" data-i18n="hero.subtitle">
@@ -58,7 +58,7 @@
         <span data-i18n="spec.s1">Local 30 fps / Cloud 0.5–1.5 Hz</span>
         <span data-i18n="spec.s2">Unified AX + Visual Grounding</span>
         <span data-i18n="spec.s3">Native Tool Calling · Hybrid or GUI-Only</span>
-        <span data-i18n="spec.s4">UI-Free Swift 6 Core · 124 Checks</span>
+        <span data-i18n="spec.s4">UI-Free Core · 124 Checks</span>
       </div>
 
       <div class="stats-strip">
@@ -289,7 +289,7 @@
         <article class="tech-item">
           <div class="tech-num">06</div>
           <h3 data-i18n="hl.c6t">Keep the human ahead of every action</h3>
-          <p data-i18n="hl.c6d">Monotonic generation fences invalidate stale plans the instant the screen or your intent changes. Physical input is tagged separately from synthetic events at the OS level, so voice stops, double-Esc, or a sharp move of the mouse take over locally at 0 ms. Primary-display isolation, local credential refusal, and core invariants live in a UI-free Swift 6 module verified by 124 headless checks.</p>
+          <p data-i18n="hl.c6d">Monotonic generation fences invalidate stale plans the instant the screen or your intent changes. Physical input is tagged separately from synthetic events at the OS level, so voice stops, double-Esc, or a sharp move of the mouse take over locally at 0 ms. Workspace isolation, local credential refusal, and core invariants live in a UI-free core module verified by 124 headless checks.</p>
           <span class="tech-meta">Primary display · 0 ms takeover · 124 headless checks</span>
         </article>
       </div>
@@ -406,7 +406,7 @@
 
       <div class="arch-detail-bar" id="archDetail">
         <strong data-i18n="arch.dAllTitle">ALL LAYERS</strong>
-        <span data-i18n="arch.dAllBody">Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 124 headless checks), decoupled from platform runtime services in SlimSkydive.</span>
+        <span data-i18n="arch.dAllBody">Pure domain logic lives in UI-free SlimSkydiveCore (verified by 124 headless checks), decoupled from platform runtime services.</span>
       </div>
 
       <div class="table-wrap">
@@ -449,7 +449,7 @@
       <div class="section-head">
         <p class="eyebrow" data-i18n="bench.eyebrow">Critical-Path Timing</p>
         <h2 data-i18n="bench.title">How perception disappears behind speech</h2>
-        <p data-i18n="bench.subtitle">Measured on Apple Silicon with DeepSeek V4.1 Flash SSE (thinking disabled). When audio and frames already share local memory, overlapping perception and connection warm-up with speech beats wrapping HTTP/2 models in RTP/WebRTC — reserving WebRTC for native end-to-end audio/video models.</p>
+        <p data-i18n="bench.subtitle">Measured on local desktop hardware with DeepSeek V4.1 Flash SSE (thinking disabled). When audio and frames already share local memory, overlapping perception and connection warm-up with speech beats wrapping HTTP/2 models in RTP/WebRTC — reserving WebRTC for native end-to-end audio/video models.</p>
       </div>
 
       <div class="gantt-card">
@@ -555,7 +555,7 @@
       <div class="section-head">
         <p class="eyebrow" data-i18n="qs.eyebrow">Quick Start</p>
         <h2 data-i18n="qs.title">Try SlimSkydive</h2>
-        <p data-i18n="qs.subtitle">Requires macOS 14+ (macOS 26+ enables native SpeechAnalyzer) and Swift 6.0+. Keys live in macOS Keychain or ~/.env and are never logged.</p>
+        <p data-i18n="qs.subtitle">Current reference client ships for desktop (multi-platform support planned). API keys live in your OS keychain or ~/.env and are never logged.</p>
       </div>
 
       <div class="qs-grid">
