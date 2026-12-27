@@ -8,7 +8,8 @@
 
 [![Platform](https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)](#architecture)
-[![Demos](https://img.shields.io/badge/Live%20Demos-1080p%2060fps-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/#demos)
+[![Checks](https://img.shields.io/badge/Headless%20Checks-124%20passing-10B981?style=flat-square)](#quick-start)
+[![Demos](https://img.shields.io/badge/Live%20Demos-1080p-24DBB8?style=flat-square)](https://mosi-ai.github.io/SlimSkydive/#demos)
 [![Release](https://img.shields.io/badge/Release-v0.9.1-2563EB?style=flat-square)](https://github.com/Mosi-AI/SlimSkydive/releases/tag/v0.9.1)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 
@@ -20,15 +21,24 @@
 
 ---
 
-SlimSkydive is a native desktop co-pilot built in Swift 6. Start a session, speak normally or type a request, and it watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse.
+SlimSkydive is a native desktop co-pilot built in Swift 6. Start a session, speak normally (in English or Chinese) or type a request, and it watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse.
 
-OpenAI's Skydive showed what real-time desktop assistance feels like when a system stays continuously ready for the next signal, powered by a proprietary model, native audio tokens, and a closed WebRTC pipeline. SlimSkydive brings that same responsiveness to an open client. Perception, motion tracking, grounding, and safety run locally on your Mac, leaving the cloud model free to be swapped between DeepSeek, Codex, OpenAI, Claude, Gemini, or a local Ollama instance.
+OpenAI's Skydive showed what real-time desktop assistance feels like when a system stays continuously ready for the next signal, powered by a proprietary model, native audio tokens, and a closed WebRTC pipeline. SlimSkydive brings that same responsiveness to an open client. Perception, motion tracking, grounding, and safety run locally on your Mac, supporting both native streaming tool calling (GUI + bounded local workspace tools) and a strict `--gui-only` pure-visual mode, while leaving the model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or a local Ollama instance.
 
 ---
 
 ## Preview
 
-Four unedited 1080p 60 fps recordings — continuous cup-tracking games (Levels 1 and 2), Chrome and arXiv PDF workflows, and live VS Code collaboration — are available on the **[project website](https://mosi-ai.github.io/SlimSkydive/#demos)**.
+Six unedited 1080p recordings with audio are live on the **[project website](https://mosi-ai.github.io/SlimSkydive/#demos)**:
+
+| Demo | What It Demonstrates | Duration |
+|---|---|---:|
+| **Samsung IR → WPS Financial Deck** | One-take natural voice cross-app workflow: Chrome Incognito research on Samsung Electronics IR (2020–2026) → local 4-slide WPS PPT with centered cover, 4×8 aligned table, native clustered column chart, and executive takeaways. | `4:59` |
+| **Shell Game (English Voice · Lv 1 → Lv 2)** | Pure-English voice & English Dynamic Island UI: 4/4 flawless Level 1 clear, automatic Level Complete modal detection into Level 2, and instant voice stop. | `1:10` |
+| **OSWorld2 · ExpenseFlow Audit** | Multi-tab cross-verification across Reimbursement Tutorial, MailHub, and ChaseBank statements → 3-line claim submission with matching PDF receipts (`8/8 PASS`). | `1:06` |
+| **OSWorld2 · SRE P1 Incident Triage** | Incident Runbook + CloudOps Alerts + TeamChat correlation → overrides stale hypothesis with verified root cause, rollback target, and `kubectl` mitigation (`7/7 PASS`). | `0:58` |
+| **Chrome & arXiv Paper Reading** | Voice-driven search, screen-context ASR disambiguation, multi-turn scrolling, and reading *Attention Is All You Need*. | `4:11` |
+| **VS Code Live Coding** | Hybrid AX + on-device visual grounding inside the editor with click-through visual cues and IME-immune text input. | `1:27` |
 
 <div align="center">
 
@@ -58,11 +68,11 @@ The comparison below draws only on OpenAI's published Skydive documentation, the
 
 | | OpenAI Skydive | SlimSkydive |
 |---|---|---|
-| **Targeting** | Continuous compressed video stream backed by a proprietary grounding model. | Combines occlusion-aware Accessibility geometry, on-device OCR for sparse or canvas UIs, and zoomed crops before clicking small targets. |
+| **Targeting** | Continuous compressed video stream backed by a proprietary grounding model. | Combines occlusion-aware Accessibility geometry, self-healing on-device OCR (with automatic CPU fallback), sparse popup & unindexed canvas text promotion, and zoomed crops before clicking small targets. |
 | **Fast motion** | Observed server-side within video sampling limits and network latency. | Tracked continuously on-device so the model reasons once the scene settles — with a confidence gate that blocks blind guesses. |
-| **Context & causality** | Stateful cloud transceiver managing long-session video history. | Compact multi-turn memory carrying only the most recent frame as an anchor, plus action receipts and structured before/after UI diffs. |
-| **Stack & speed** | Custom inference stack, native audio tokens, and LiveKit WebRTC. | Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech, reaching 660–930 ms end to end across pluggable models. |
-| **Safety & control** | Two-tier cloud safeguards and physical input preemption. | Local password refusal, risky-action prompts, strict primary-display isolation, OS-level separation of real vs. synthetic input, and a full trace inspector. |
+| **Context & causality** | Stateful cloud transceiver managing long-session video history. | Dual-layer bounded memory: retains only the preceding frame as a compact visual anchor alongside action receipts, UI diffs, durable cross-task conclusions, and a 2–8 step periodic loop guard. |
+| **Stack & speed** | Custom inference stack, native audio tokens, and LiveKit WebRTC. | Native streaming tool calling over standard HTTP/2 with perception and connection warm-up overlapped with speech, reaching 660–930 ms end to end across pluggable models. |
+| **Safety & control** | Two-tier cloud safeguards and physical input preemption. | Local password refusal, risky-action prompts, strict primary-display isolation, optional `--gui-only` mode, OS-level separation of real vs. synthetic input, and a full trace inspector. |
 
 ---
 
@@ -80,11 +90,11 @@ Vision models rarely say "I lost track." When an animation blurs, frames drop, o
 
 ### Ground targets structurally, then check visually
 
-Raw pixel coordinates drift across Retina displays, overlapping windows, and small text; pure Accessibility trees disappear inside canvases, games, and custom-drawn shells. SlimSkydive merges both behind one target model: Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface, sparse regions run on-device Neural Engine OCR in parallel, and tiny ambiguous targets are zoomed in before committing. Every subsequent frame also marks where the previous pointer action actually landed, giving the model simple visual feedback to correct misses on icon-only or canvas UIs.
+Raw pixel coordinates drift across Retina displays, overlapping windows, and small text; pure Accessibility trees disappear inside canvases, games, modern delegated-`onClick` web apps, and custom-drawn Qt/GPU shells. SlimSkydive merges structural and visual grounding behind one target model: Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface; sparse windows, custom dropdown popups, and unindexed web bands trigger parallel on-device OCR (with lock-serialized Neural Engine warm-up and automatic CPU fallback) and opportunistic leaf-text promotion; tiny ambiguous targets zoom in before committing. On non-native custom-drawn apps, the actuator applies a two-frame hover settle and supports hardware-`Tab` cell-by-cell table entry, while every subsequent frame marks where the previous pointer action actually landed so the model can correct misses visually.
 
-### Keep memory compact and causal
+### Keep memory compact, durable, and causal
 
-Single-screenshot loops forget what they just tried and keep repeating failed clicks; appending every historical screenshot inflates latency and blurs which image is current. SlimSkydive maintains genuine multi-turn history while capping visual state to a single compact anchor from the preceding turn. Read-only inspection (zooming, observing) stays distinct from actions that change the screen. After each step, the model receives an action receipt alongside a structured before/after UI diff, making it clear whether an action worked and curbing useless loops.
+Single-screenshot loops forget what they just tried and repeat failed clicks; appending every historical screenshot inflates latency and blurs which image is current. SlimSkydive maintains a dual-layer multi-turn timeline: visual state stays capped to a single compact anchor from the preceding turn, while completed cross-task conclusions (`user goal → verified answer`) are preserved separately from high-frequency GUI action receipts so multi-stage cross-app workflows (e.g., researching financials in Chrome and then building tables and charts in WPS) never lose researched data. Read-only inspection stays separate from actions that mutate the screen, each step returns an action receipt alongside a structured before/after UI diff, and an expanded **2–8 step periodic loop guard** suppresses redirect and dialog oscillations.
 
 ### Parallelize the critical path — and wait on WebRTC
 
@@ -96,7 +106,7 @@ An asynchronous assistant will eventually try to act on an outdated screen unles
 
 ### Ground local voice in what's on screen
 
-On-device speech recognition keeps audio private and fast, though it can stumble on domain jargon and homophones. SlimSkydive feeds visible labels from the active screen and phonetic alternatives into intent resolution, letting screen context clear up ambiguous words. It also defaults to steady turn-taking rather than firing speculative cloud requests mid-sentence, keeping full-duplex listening as an opt-in experiment. Short, isolated cross-language commands still trail native audio-token models — a gap noted openly in the roadmap. Beneath all of this, core rules for geometry, occlusion, tracking, safety, and state live in a UI-free Swift module guarded by deterministic headless checks, so the system stays easy to reason about as it grows.
+On-device speech recognition keeps audio private and fast, though it can stumble on domain jargon and homophones. SlimSkydive supports bilingual English and Chinese voice interaction (including bilingual Dynamic Island live status, confidence-gate notices, and auto-retracting reply capsules), feeding visible screen labels and phonetic alternatives into intent resolution while defaulting to steady turn-taking with full-duplex listening as an opt-in experiment. Short, isolated cross-language commands still trail native audio-token models — a gap noted openly in the roadmap. Beneath all of this, core rules for geometry, occlusion, tracking, tool schemas, cross-task memory, safety, and state live in a UI-free Swift 6 module guarded by **124 deterministic headless checks**, so the system stays easy to reason about as it grows.
 
 ---
 
@@ -216,7 +226,7 @@ Requires **macOS 14.0+** (Apple Silicon recommended; macOS 26+ enables native `S
 git clone https://github.com/Mosi-AI/SlimSkydive.git
 cd SlimSkydive
 
-# Run 101 headless architecture & invariant checks
+# Run 124 headless architecture & invariant checks
 swift run -c release SlimSkydiveChecks
 
 # Build, sign, and verify dist/SlimSkydive.app
@@ -224,6 +234,9 @@ swift run -c release SlimSkydiveChecks
 
 # Run end-to-end lifecycle + perception self-test
 ./dist/SlimSkydive.app/Contents/MacOS/SlimSkydive --self-test
+
+# Optional: launch in strict pure-GUI mode (disables local file/shell tools)
+open ./dist/SlimSkydive.app --args --gui-only --debug
 ```
 
 To keep Screen Recording and Accessibility permissions across local rebuilds, sign with a self-signed certificate: `SIGN_IDENTITY="<cert name>" ./scripts/build-app.sh`.
@@ -255,9 +268,9 @@ Grant **Screen Recording** and **Accessibility** in Settings (`⌘,`), plus **Mi
 
 ```text
 SlimSkydive/
-├── Sources/SlimSkydiveCore/     # UI-free domain core (geometry, grounding, tracking, safety, state)
-├── Sources/SlimSkydive/         # runtime (capture, perception, voice, router, actuation, HUD)
-├── Sources/SlimSkydiveChecks/   # 101 deterministic headless checks
+├── Sources/SlimSkydiveCore/     # UI-free domain core (geometry, grounding, tool schemas, streaming JSON, tracking, safety, memory, state)
+├── Sources/SlimSkydive/         # macOS runtime (primary-display isolation, capture, AX + self-healing OCR, voice, router, workspace tools, actuation, HUD)
+├── Sources/SlimSkydiveChecks/   # 124 deterministic headless checks
 ├── docs/RESEARCH.md             # Primary-source study of Skydive and open-source peers
 ├── site/                        # Bilingual project site & unedited demo videos
 └── ARCHITECTURE.md              # Detailed technical reference

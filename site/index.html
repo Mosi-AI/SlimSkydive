@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#ffffff" />
   <title>SlimSkydive — Open-Source Desktop Co-Pilot</title>
-  <meta name="description" content="A fast, open-source desktop co-pilot in Swift 6. On-device 30 fps perception, occlusion-aware grounding, bounded causal memory, and pluggable models." />
+  <meta name="description" content="A fast, open-source desktop co-pilot in Swift 6. On-device 30 fps perception, occlusion-aware grounding, durable cross-task memory, streaming tool calling, and pluggable models." />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <meta property="og:title" content="SlimSkydive — Open-Source Desktop Co-Pilot" />
-  <meta property="og:description" content="Technical schematics, parallel latency breakdown, and unedited 1080p 60 fps recordings." />
+  <meta property="og:description" content="Technical schematics, parallel latency breakdown, and six unedited 1080p desktop recordings." />
   <meta property="og:image" content="assets/debug-panel.jpg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -46,7 +46,7 @@
       </div>
       <h1 data-i18n="hero.title">A fast, open-source desktop co-pilot that works with the model of your choice.</h1>
       <p class="hero-sub" data-i18n="hero.subtitle">
-        Speak normally or type a request. SlimSkydive watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse. Perception, motion tracking, grounding, and safety run locally on your device, leaving the cloud model free to swap between DeepSeek, Codex, OpenAI, Claude, Gemini, or local Ollama.
+        Speak normally in English or Chinese, or type a request. SlimSkydive watches your primary display, understands what is on screen, and works beside you at sub-second speed — while stepping out of the way the instant you speak over it or grab the mouse. Perception, motion tracking, grounding, and safety run locally on your device, supporting both native streaming tool calling and a strict pure-GUI mode across DeepSeek, Codex, OpenAI, Claude, Gemini, or local Ollama.
       </p>
       <div class="hero-cta">
         <a class="btn btn-primary btn-lg" href="#demos" data-i18n="hero.ctaDemos">Watch 1080p Demos</a>
@@ -56,9 +56,9 @@
 
       <div class="hero-tech-bar" aria-label="Technical profile">
         <span data-i18n="spec.s1">Local 30 fps / Cloud 0.5–1.5 Hz</span>
-        <span data-i18n="spec.s2">AX + Z-order occlusion + ANE OCR</span>
-        <span data-i18n="spec.s3">HTTP/2 SSE · zero RTP overhead</span>
-        <span data-i18n="spec.s4">UI-free Swift core · 101 checks</span>
+        <span data-i18n="spec.s2">AX + Z-order + self-healing OCR</span>
+        <span data-i18n="spec.s3">Streaming Tool Calling · --gui-only</span>
+        <span data-i18n="spec.s4">UI-free Swift core · 124 checks</span>
       </div>
 
       <div class="stats-strip">
@@ -86,23 +86,23 @@
       <div class="section-head">
         <p class="eyebrow" data-i18n="demos.eyebrow">Recorded Demonstrations</p>
         <h2 data-i18n="demos.title">Unedited real-world screen recordings</h2>
-        <p data-i18n="demos.subtitle">Four 1080p 60 fps recordings with audio — continuous cup-tracking games, Chrome and arXiv paper workflows, and live VS Code collaboration.</p>
+        <p data-i18n="demos.subtitle">Six unedited 1080p recordings with audio — cross-app financial deck creation, English-voice cup tracking, OSWorld2 enterprise workflows, Chrome paper reading, and live VS Code collaboration.</p>
       </div>
 
       <div class="theater">
         <div class="player-shell">
-          <video id="demoVideo" controls playsinline preload="metadata" poster="media/shellgame2-poster.jpg">
-            <source id="demoSource" src="media/shellgame2.mp4" type="video/mp4" />
+          <video id="demoVideo" controls playsinline preload="metadata" poster="media/samsung-ppt-poster.jpg">
+            <source id="demoSource" src="media/samsung-ppt.mp4" type="video/mp4" />
           </video>
         </div>
         <div class="player-meta">
           <div>
-            <h3 id="demoTitle">Shell Game · Level 2 Continuous Tracking</h3>
-            <p id="demoDesc">Tracks rapid swaps on-device across multiple consecutive rounds, refusing to click whenever continuity is lost.</p>
+            <h3 id="demoTitle">Samsung IR → WPS Financial Deck (2020–2026)</h3>
+            <p id="demoDesc">One-take voice workflow across Chrome Incognito and local WPS Office: researches official Samsung Electronics IR financials and builds a 4-slide presentation with an aligned 4×8 table, native clustered column chart, and executive takeaways.</p>
           </div>
           <div class="meta-pills">
-            <span class="pill" id="demoDuration">4:50</span>
-            <span class="pill" id="demoSize">1080p · 16 MB</span>
+            <span class="pill" id="demoDuration">4:59</span>
+            <span class="pill" id="demoSize">1080p · 19 MB</span>
           </div>
         </div>
       </div>
@@ -155,7 +155,7 @@
             <tr>
               <td><strong data-i18n="cmp.a1">Targeting</strong></td>
               <td data-i18n="cmp.s1">Continuous compressed video stream backed by a proprietary grounding model.</td>
-              <td data-i18n="cmp.o1">Occlusion-aware Accessibility geometry, parallel on-device OCR for sparse/canvas UIs, and zoomed crops before clicking small targets.</td>
+              <td data-i18n="cmp.o1">Occlusion-aware Accessibility geometry, self-healing on-device OCR (with CPU fallback), sparse popup &amp; unindexed canvas text promotion, and zoomed crops before clicking small targets.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a2">Fast motion</strong></td>
@@ -165,17 +165,17 @@
             <tr>
               <td><strong data-i18n="cmp.a3">Context &amp; causality</strong></td>
               <td data-i18n="cmp.s3">Stateful cloud transceiver managing long-session video history.</td>
-              <td data-i18n="cmp.o3">Bounded multi-turn memory carrying only the preceding frame as an anchor, plus action receipts and structured before/after UI diffs.</td>
+              <td data-i18n="cmp.o3">Dual-layer bounded memory: keeps only the preceding frame as a compact visual anchor alongside action receipts, UI diffs, durable cross-task conclusions, and a 2–8 step periodic loop guard.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a4">Stack &amp; speed</strong></td>
               <td data-i18n="cmp.s4">Custom inference stack, native audio tokens, and LiveKit WebRTC.</td>
-              <td data-i18n="cmp.o4">Standard HTTP/2 streaming with perception and connection warm-up overlapped with speech: 660–930 ms end to end across pluggable models.</td>
+              <td data-i18n="cmp.o4">Native streaming tool calling over HTTP/2 with perception and connection warm-up overlapped with speech: 660–930 ms end to end across pluggable models.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a5">Safety &amp; control</strong></td>
               <td data-i18n="cmp.s5">Two-tier cloud safeguards and physical input preemption.</td>
-              <td data-i18n="cmp.o5">Local password refusal, risky-action prompts, primary-display isolation, OS-level separation of physical vs. synthetic input, and a full trace inspector.</td>
+              <td data-i18n="cmp.o5">Local password refusal, risky-action prompts, strict primary-display isolation, optional --gui-only mode, OS-level separation of physical vs. synthetic input, and a full trace inspector.</td>
             </tr>
           </tbody>
         </table>
@@ -271,14 +271,14 @@
         <article class="tech-item">
           <div class="tech-num">03</div>
           <h3 data-i18n="hl.c3t">Ground structurally, then check visually</h3>
-          <p data-i18n="hl.c3d">Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface; sparse and canvas regions run on-device OCR in parallel; small ambiguous targets zoom in before committing. Every next frame also marks where the previous click actually landed so the model can correct misses visually.</p>
-          <span class="tech-meta">AX + Z-order CSG + ANE OCR + ROI zoom + ⊕ reticle</span>
+          <p data-i18n="hl.c3d">Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface; sparse windows, custom dropdown popups, and unindexed web bands trigger self-healing on-device OCR (with automatic CPU fallback) and leaf-text promotion; small targets zoom in before committing. Custom-drawn apps use two-frame hover settle and hardware-Tab table entry, while every next frame marks where the previous click actually landed.</p>
+          <span class="tech-meta">AX + Z-order CSG + self-healing OCR + canvas promotion + ⊕ reticle</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">04</div>
-          <h3 data-i18n="hl.c4t">Keep memory compact and causal</h3>
-          <p data-i18n="hl.c4d">Genuine multi-turn history avoids single-frame amnesia without piling up screenshots: only the preceding turn stays as a compact visual anchor. Read-only inspection stays separate from actions that change the screen, and each step returns an action receipt alongside a structured before/after UI diff.</p>
-          <span class="tech-meta">Multi-turn state · N−1 anchor · read/write split</span>
+          <h3 data-i18n="hl.c4t">Keep memory compact, durable, and causal</h3>
+          <p data-i18n="hl.c4d">A dual-layer multi-turn timeline avoids single-frame amnesia without piling up screenshots: visual state stays capped at the preceding turn while completed cross-task conclusions persist separately from high-frequency GUI receipts — keeping multi-app workflows grounded end to end. Each step returns an action receipt with a structured UI diff, backed by a 2–8 step periodic loop guard.</p>
+          <span class="tech-meta">Cross-task memory · N−1 anchor · 2–8 step loop guard</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">05</div>
@@ -295,8 +295,8 @@
         <article class="tech-item wide">
           <div class="tech-num">07</div>
           <h3 data-i18n="hl.c7t">Ground local voice in what's on screen</h3>
-          <p data-i18n="hl.c7d">On-device speech keeps audio private and fast, though it can stumble on jargon and homophones. SlimSkydive feeds visible screen labels and phonetic alternatives into intent resolution and defaults to steady turn-taking, with full-duplex listening opt-in. Short, isolated cross-language commands still trail native audio-token models — noted openly on the roadmap — while core geometry, occlusion, tracking, safety, and state stay isolated in a UI-free Swift module verified by 101 headless checks.</p>
-          <span class="tech-meta">Screen-grounded ASR · steady default · UI-free Swift 6 core</span>
+          <p data-i18n="hl.c7d">On-device speech keeps audio private and fast, supporting bilingual English and Chinese interaction with bilingual Dynamic Island status and auto-retracting reply capsules. Visible screen labels and phonetic alternatives feed intent resolution under steady turn-taking by default, with full-duplex listening opt-in. Short, isolated cross-language commands still trail native audio-token models — noted openly on the roadmap — while core geometry, occlusion, tracking, tool schemas, cross-task memory, safety, and state stay isolated in a UI-free Swift 6 module verified by 124 headless checks.</p>
+          <span class="tech-meta">Bilingual screen-grounded ASR · Tool Calling &amp; --gui-only · 124 checks</span>
         </article>
       </div>
     </section>
@@ -412,7 +412,7 @@
 
       <div class="arch-detail-bar" id="archDetail">
         <strong data-i18n="arch.dAllTitle">ALL LAYERS</strong>
-        <span data-i18n="arch.dAllBody">Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 101 headless checks), decoupled from platform runtime services in SlimSkydive.</span>
+        <span data-i18n="arch.dAllBody">Pure domain logic lives in SlimSkydiveCore (UI-free Swift 6, verified by 124 headless checks), decoupled from platform runtime services in SlimSkydive.</span>
       </div>
 
       <div class="table-wrap">
@@ -433,17 +433,17 @@
             <tr data-layer-row="2">
               <td><strong data-i18n="arch.l2">2. Perception &amp; Motion</strong></td>
               <td><code>Core + Runtime</code></td>
-              <td data-i18n="arch.r2">Accessibility tree clipped against real Z-order occlusion; parallel on-device OCR for sparse/canvas UIs; versioned target store; annotated frames with last-click marker; continuous local motion tracking.</td>
+              <td data-i18n="arch.r2">Accessibility tree clipped against real Z-order occlusion; self-healing on-device OCR with CPU fallback, sparse popup detection, and unindexed canvas text promotion; versioned target store; annotated frames with last-click marker; continuous local motion tracking.</td>
             </tr>
             <tr data-layer-row="3">
               <td><strong data-i18n="arch.l3">3. Memory &amp; Planning</strong></td>
               <td><code>Core + Runtime</code></td>
-              <td data-i18n="arch.r3">Bounded multi-turn state with structured before/after UI diffs and loop suppression; streaming model router covering DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.</td>
+              <td data-i18n="arch.r3">Dual-layer bounded state (durable cross-task conclusions + structured UI diffs + 2–8 step periodic loop guard); native streaming tool calling (including --gui-only mode) across DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.</td>
             </tr>
             <tr data-layer-row="4">
               <td><strong data-i18n="arch.l4">4. Gates &amp; Execution</strong></td>
               <td><code>Core + Runtime</code></td>
-              <td data-i18n="arch.r4">Local password refusal and risky-action confirmation; confidence gate against blind clicks; generation-fenced execution; IME-immune native input; click-through capsule HUD and ⌘D trace inspector.</td>
+              <td data-i18n="arch.r4">Strict primary-display isolation; local password refusal and risky-action confirmation; confidence gate against blind clicks; generation-fenced execution; custom-canvas hover settle, hardware-Tab table entry &amp; IME-immune input; bilingual capsule HUD and ⌘D trace inspector.</td>
             </tr>
           </tbody>
         </table>
