@@ -56,9 +56,9 @@
 
       <div class="hero-tech-bar" aria-label="Technical profile">
         <span data-i18n="spec.s1">Local 30 fps / Cloud 0.5–1.5 Hz</span>
-        <span data-i18n="spec.s2">AX + Z-order + self-healing OCR</span>
-        <span data-i18n="spec.s3">Streaming Tool Calling · --gui-only</span>
-        <span data-i18n="spec.s4">UI-free Swift core · 124 checks</span>
+        <span data-i18n="spec.s2">Unified AX + Visual Grounding</span>
+        <span data-i18n="spec.s3">Native Tool Calling · Hybrid or GUI-Only</span>
+        <span data-i18n="spec.s4">UI-Free Swift 6 Core · 124 Checks</span>
       </div>
 
       <div class="stats-strip">
@@ -155,27 +155,27 @@
             <tr>
               <td><strong data-i18n="cmp.a1">Targeting</strong></td>
               <td data-i18n="cmp.s1">Continuous compressed video stream backed by a proprietary grounding model.</td>
-              <td data-i18n="cmp.o1">Occlusion-aware Accessibility geometry, self-healing on-device OCR (with CPU fallback), sparse popup &amp; unindexed canvas text promotion, and zoomed crops before clicking small targets.</td>
+              <td data-i18n="cmp.o1">Occlusion-aware Accessibility geometry, on-device OCR, and zoomed crops unified under one target model across native apps, custom suites, and web canvases.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a2">Fast motion</strong></td>
               <td data-i18n="cmp.s2">Observed server-side within video sampling limits and network latency.</td>
-              <td data-i18n="cmp.o2">Continuous local tracking wakes the model once the scene settles — with a confidence gate that blocks blind guesses.</td>
+              <td data-i18n="cmp.o2">Tracked locally at 30 fps so the model reasons once motion settles — with a confidence gate that blocks blind guesses.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a3">Context &amp; causality</strong></td>
               <td data-i18n="cmp.s3">Stateful cloud transceiver managing long-session video history.</td>
-              <td data-i18n="cmp.o3">Dual-layer bounded memory: keeps only the preceding frame as a compact visual anchor alongside action receipts, UI diffs, durable cross-task conclusions, and a 2–8 step periodic loop guard.</td>
+              <td data-i18n="cmp.o3">Two-tier memory: lightweight working turns (single N−1 visual anchor, receipts, UI diffs) plus persistent session facts for multi-app workflows.</td>
             </tr>
             <tr>
-              <td><strong data-i18n="cmp.a4">Stack &amp; speed</strong></td>
+              <td><strong data-i18n="cmp.a4">Execution &amp; speed</strong></td>
               <td data-i18n="cmp.s4">Custom inference stack, native audio tokens, and LiveKit WebRTC.</td>
-              <td data-i18n="cmp.o4">Native streaming tool calling over HTTP/2 with perception and connection warm-up overlapped with speech: 660–930 ms end to end across pluggable models.</td>
+              <td data-i18n="cmp.o4">Native streaming tool calling over standard HTTP/2 (hybrid or pure-GUI), reaching 660–930 ms end to end across pluggable models.</td>
             </tr>
             <tr>
               <td><strong data-i18n="cmp.a5">Safety &amp; control</strong></td>
               <td data-i18n="cmp.s5">Two-tier cloud safeguards and physical input preemption.</td>
-              <td data-i18n="cmp.o5">Local password refusal, risky-action prompts, strict primary-display isolation, optional --gui-only mode, OS-level separation of physical vs. synthetic input, and a full trace inspector.</td>
+              <td data-i18n="cmp.o5">Primary-display isolation, local credential refusal, risky-action prompts, 0 ms physical takeover, and a full trace inspector.</td>
             </tr>
           </tbody>
         </table>
@@ -258,45 +258,39 @@
       <div class="tech-grid">
         <article class="tech-item">
           <div class="tech-num">01</div>
-          <h3 data-i18n="hl.c1t">Observe locally, reason occasionally</h3>
-          <p data-i18n="hl.c1d">Desktops move at 30–60 fps while cloud vision models respond at roughly 0.5–1.5 Hz. SlimSkydive runs continuous observation and motion tracking on-device and wakes the model only when you speak or a moving scene settles. The deliberate tradeoff is scope: it excels at desktop work, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.</p>
+          <h3 data-i18n="hl.c1t">Observe locally, reason on demand</h3>
+          <p data-i18n="hl.c1d">Desktops update at 30–60 fps while cloud vision models respond at roughly 0.5–1.5 Hz. SlimSkydive runs screen capture, change detection, and motion tracking on-device, waking the model only when you speak, a moving scene settles, or the screen transitions — built for everyday workflows and tracked visual decisions rather than 60 fps reflex games.</p>
           <span class="tech-meta">System 1 (30 fps local) → System 2 (0.5–1.5 Hz cloud)</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">02</div>
-          <h3 data-i18n="hl.c2t">Refuse to guess when continuity breaks</h3>
-          <p data-i18n="hl.c2d">Vision models rarely admit they lost track. When an animation blurs, frames drop, or an object passes behind another, they still emit a plausible coordinate. SlimSkydive separates confidence in what was observed from planning what to click next, pausing for a fresh look whenever continuity is uncertain.</p>
-          <span class="tech-meta">Confidence gate · explicit re-observation</span>
+          <h3 data-i18n="hl.c2t">Ground structurally, verify visually</h3>
+          <p data-i18n="hl.c2d">Accessibility elements are clipped against real window occlusion to locate each control's largest unobstructed hit area. When an app is custom-drawn, sparse, or canvas-based, on-device OCR and visual targeting fill the gap seamlessly under one numbered target model. Every next frame also marks where the last click landed (⊕), letting the model self-correct visually.</p>
+          <span class="tech-meta">AX + Z-order occlusion + on-device OCR + ⊕ feedback</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">03</div>
-          <h3 data-i18n="hl.c3t">Ground structurally, then check visually</h3>
-          <p data-i18n="hl.c3d">Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface; sparse windows, custom dropdown popups, and unindexed web bands trigger self-healing on-device OCR (with automatic CPU fallback) and leaf-text promotion; small targets zoom in before committing. Custom-drawn apps use two-frame hover settle and hardware-Tab table entry, while every next frame marks where the previous click actually landed.</p>
-          <span class="tech-meta">AX + Z-order CSG + self-healing OCR + canvas promotion + ⊕ reticle</span>
+          <h3 data-i18n="hl.c3t">Unify GUI and local tools in one loop</h3>
+          <p data-i18n="hl.c3d">Instead of bolting brittle JSON scripts onto a chat loop, desktop actions and bounded local workspace tools share one typed schema, one streaming tool-calling runtime, and one safety policy. Need strict visual-only automation? Flip a single flag (<code>--gui-only</code>) to restrict the assistant purely to GUI actions.</p>
+          <span class="tech-meta">Native streaming tool calling · Hybrid or --gui-only</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">04</div>
-          <h3 data-i18n="hl.c4t">Keep memory compact, durable, and causal</h3>
-          <p data-i18n="hl.c4d">A dual-layer multi-turn timeline avoids single-frame amnesia without piling up screenshots: visual state stays capped at the preceding turn while completed cross-task conclusions persist separately from high-frequency GUI receipts — keeping multi-app workflows grounded end to end. Each step returns an action receipt with a structured UI diff, backed by a 2–8 step periodic loop guard.</p>
-          <span class="tech-meta">Cross-task memory · N−1 anchor · 2–8 step loop guard</span>
+          <h3 data-i18n="hl.c4t">Separate working turns from session memory</h3>
+          <p data-i18n="hl.c4d">Long cross-app tasks fail when screenshots pile up or early findings get evicted by step receipts. SlimSkydive splits memory in two: working turns keep only the preceding frame as a compact anchor alongside action receipts and UI diffs, while verified task conclusions persist across stages — paired with cycle detection to break dead-end loops early.</p>
+          <span class="tech-meta">Two-tier memory · N−1 anchor · Cycle guard</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">05</div>
-          <h3 data-i18n="hl.c5t">Parallelize the critical path — and wait on WebRTC</h3>
-          <p data-i18n="hl.c5d">When frames and audio already share process memory and the model speaks HTTP/2 image-text streaming, wrapping them in RTP encoding and jitter buffers only adds latency. SlimSkydive overlaps perception and connection warm-up with speech instead, reserving WebRTC for native end-to-end audio/video models.</p>
-          <span class="tech-meta">HTTP/2 SSE / WS today · WebRTC for native A/V</span>
+          <h3 data-i18n="hl.c5t">Refuse to guess when continuity breaks</h3>
+          <p data-i18n="hl.c5d">Vision models rarely admit they lost track. When an animation blurs, frames drop, or an object moves behind another, they still emit a plausible coordinate. SlimSkydive separates confidence in what was observed from planning what to click next, pausing for a fresh look whenever continuity is uncertain.</p>
+          <span class="tech-meta">Continuity tracking · Confidence gate</span>
         </article>
         <article class="tech-item">
           <div class="tech-num">06</div>
-          <h3 data-i18n="hl.c6t">Put the user ahead of every in-flight task</h3>
-          <p data-i18n="hl.c6d">Monotonic generation numbers invalidate stale plans the moment the screen or your intent shifts. Physical input is tagged separately from synthetic events at the OS level, so the assistant never interrupts itself — while stop words, double-Esc, or a sharp move of the mouse take over locally with zero network round-trip.</p>
-          <span class="tech-meta">Generation fence · physical input priority</span>
-        </article>
-        <article class="tech-item wide">
-          <div class="tech-num">07</div>
-          <h3 data-i18n="hl.c7t">Ground local voice in what's on screen</h3>
-          <p data-i18n="hl.c7d">On-device speech keeps audio private and fast, supporting bilingual English and Chinese interaction with bilingual Dynamic Island status and auto-retracting reply capsules. Visible screen labels and phonetic alternatives feed intent resolution under steady turn-taking by default, with full-duplex listening opt-in. Short, isolated cross-language commands still trail native audio-token models — noted openly on the roadmap — while core geometry, occlusion, tracking, tool schemas, cross-task memory, safety, and state stay isolated in a UI-free Swift 6 module verified by 124 headless checks.</p>
-          <span class="tech-meta">Bilingual screen-grounded ASR · Tool Calling &amp; --gui-only · 124 checks</span>
+          <h3 data-i18n="hl.c6t">Keep the human ahead of every action</h3>
+          <p data-i18n="hl.c6d">Monotonic generation fences invalidate stale plans the instant the screen or your intent changes. Physical input is tagged separately from synthetic events at the OS level, so voice stops, double-Esc, or a sharp move of the mouse take over locally at 0 ms. Primary-display isolation, local credential refusal, and core invariants live in a UI-free Swift 6 module verified by 124 headless checks.</p>
+          <span class="tech-meta">Primary display · 0 ms takeover · 124 headless checks</span>
         </article>
       </div>
     </section>
@@ -357,10 +351,10 @@
           <text class="bp-edge" x="122" y="244" data-i18n="bp.eVoice">transcript + alts</text>
 
           <line x1="482" y1="251" x2="532" y2="251" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)" marker-start="url(#arr-teal)" />
-          <text class="bp-edge" x="507" y="241" text-anchor="middle">SSE</text>
+          <text class="bp-edge" x="507" y="241" text-anchor="middle">Tools</text>
 
           <path d="M 648 214 L 648 180 L 583 180 L 583 142" fill="none" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)" />
-          <text class="bp-edge" x="656" y="180" data-i18n="bp.ePlan">action plan</text>
+          <text class="bp-edge" x="656" y="180" data-i18n="bp.ePlan">tool calls</text>
 
           <!-- Feedback loop: Execution -> Primary Display (zero crossings) -->
           <path d="M 793 138 L 793 294 L 60 294 L 60 142" fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="4 3" marker-end="url(#arr)" />
@@ -371,40 +365,40 @@
           <g class="arch-node" data-layer="1">
             <rect class="node-box" x="28" y="54" width="170" height="84" rx="5" />
             <text class="bp-node-title" x="113" y="84" text-anchor="middle" data-i18n="bp.n1t">Input &amp; Isolation</text>
-            <text class="bp-node-sub" x="113" y="103" text-anchor="middle" data-i18n="bp.n1s1">Mic · Primary Display</text>
+            <text class="bp-node-sub" x="113" y="103" text-anchor="middle" data-i18n="bp.n1s1">Bilingual Voice · Main Screen</text>
             <text class="bp-node-sub" x="113" y="119" text-anchor="middle" data-i18n="bp.n1s2">Physical vs. Synthetic</text>
           </g>
 
           <g class="arch-node node-accent" data-layer="2">
             <rect class="node-box" x="242" y="54" width="210" height="84" rx="5" />
             <text class="bp-node-title" x="347" y="84" text-anchor="middle" data-i18n="bp.n2t">Perception &amp; Motion</text>
-            <text class="bp-node-sub" x="347" y="103" text-anchor="middle" data-i18n="bp.n2s1">AX · Z-Order CSG · OCR</text>
-            <text class="bp-node-sub" x="347" y="119" text-anchor="middle" data-i18n="bp.n2s2">Flow Tracker · ⊕ Reticle</text>
+            <text class="bp-node-sub" x="347" y="103" text-anchor="middle" data-i18n="bp.n2s1">AX · Occlusion · Local OCR</text>
+            <text class="bp-node-sub" x="347" y="119" text-anchor="middle" data-i18n="bp.n2s2">Motion Tracker · ⊕ Feedback</text>
           </g>
 
           <g class="arch-node" data-layer="4">
             <rect class="node-box" x="496" y="54" width="174" height="84" rx="5" />
             <text class="bp-node-title" x="583" y="84" text-anchor="middle" data-i18n="bp.n4at">Deterministic Gates</text>
-            <text class="bp-node-sub" x="583" y="103" text-anchor="middle" data-i18n="bp.n4as1">Safety · Confidence</text>
+            <text class="bp-node-sub" x="583" y="103" text-anchor="middle" data-i18n="bp.n4as1">Safety · Confidence · Cycle</text>
             <text class="bp-node-sub" x="583" y="119" text-anchor="middle" data-i18n="bp.n4as2">Generation Fence</text>
           </g>
 
           <g class="arch-node" data-layer="4">
             <rect class="node-box" x="714" y="54" width="158" height="84" rx="5" />
             <text class="bp-node-title" x="793" y="84" text-anchor="middle" data-i18n="bp.n4bt">Execution &amp; HUD</text>
-            <text class="bp-node-sub" x="793" y="103" text-anchor="middle" data-i18n="bp.n4bs1">IME-Immune Input</text>
+            <text class="bp-node-sub" x="793" y="103" text-anchor="middle" data-i18n="bp.n4bs1">GUI + Local Tools</text>
             <text class="bp-node-sub" x="793" y="119" text-anchor="middle" data-i18n="bp.n4bs2">Capsule · ⌘D Trace</text>
           </g>
 
           <g class="arch-node node-accent" data-layer="3">
             <rect class="node-box" x="242" y="218" width="240" height="66" rx="5" />
-            <text class="bp-node-title" x="362" y="246" text-anchor="middle" data-i18n="bp.n3at">Causal Session Memory</text>
-            <text class="bp-node-sub" x="362" y="264" text-anchor="middle" data-i18n="bp.n3as">N−1 anchor · receipts · UI diffs</text>
+            <text class="bp-node-title" x="362" y="246" text-anchor="middle" data-i18n="bp.n3at">Two-Tier Causal Memory</text>
+            <text class="bp-node-sub" x="362" y="264" text-anchor="middle" data-i18n="bp.n3as">Session facts · N−1 · UI diffs</text>
           </g>
 
           <g class="arch-node node-accent" data-layer="3">
             <rect class="node-box" x="538" y="218" width="220" height="66" rx="5" />
-            <text class="bp-node-title" x="648" y="246" text-anchor="middle" data-i18n="bp.n3bt">Streaming Model Router</text>
+            <text class="bp-node-title" x="648" y="246" text-anchor="middle" data-i18n="bp.n3bt">Tool-Calling Model Router</text>
             <text class="bp-node-sub" x="648" y="264" text-anchor="middle" data-i18n="bp.n3bs">DeepSeek · Codex · Claude · Ollama</text>
           </g>
         </svg>
@@ -428,22 +422,22 @@
             <tr data-layer-row="1">
               <td><strong data-i18n="arch.l1">1. Input &amp; Isolation</strong></td>
               <td><code>SlimSkydive</code></td>
-              <td data-i18n="arch.r1">Continuous microphone with streaming ASR and screen-context grounding; low-overhead primary-display capture with change gating; OS-level physical vs. synthetic input arbitration and emergency stop.</td>
+              <td data-i18n="arch.r1">Bilingual streaming ASR grounded in visible screen text; primary-display workspace isolation and capture; OS-level separation of physical vs. synthetic input for 0 ms local takeover.</td>
             </tr>
             <tr data-layer-row="2">
               <td><strong data-i18n="arch.l2">2. Perception &amp; Motion</strong></td>
               <td><code>Core + Runtime</code></td>
-              <td data-i18n="arch.r2">Accessibility tree clipped against real Z-order occlusion; self-healing on-device OCR with CPU fallback, sparse popup detection, and unindexed canvas text promotion; versioned target store; annotated frames with last-click marker; continuous local motion tracking.</td>
+              <td data-i18n="arch.r2">Occlusion-clipped Accessibility tree merged with on-device OCR and visual target recovery; versioned target IDs; annotated frames with last-click feedback (⊕); continuous 30 fps local motion tracking.</td>
             </tr>
             <tr data-layer-row="3">
               <td><strong data-i18n="arch.l3">3. Memory &amp; Planning</strong></td>
               <td><code>Core + Runtime</code></td>
-              <td data-i18n="arch.r3">Dual-layer bounded state (durable cross-task conclusions + structured UI diffs + 2–8 step periodic loop guard); native streaming tool calling (including --gui-only mode) across DeepSeek, Codex, OpenAI, Claude, Gemini, OpenAI-compatible endpoints, and local Ollama.</td>
+              <td data-i18n="arch.r3">Two-tier memory (working turns with UI diffs + persistent session conclusions) and cycle guard; unified native streaming tool calling (hybrid or --gui-only) across 7 cloud and local model providers.</td>
             </tr>
             <tr data-layer-row="4">
               <td><strong data-i18n="arch.l4">4. Gates &amp; Execution</strong></td>
               <td><code>Core + Runtime</code></td>
-              <td data-i18n="arch.r4">Strict primary-display isolation; local password refusal and risky-action confirmation; confidence gate against blind clicks; generation-fenced execution; custom-canvas hover settle, hardware-Tab table entry &amp; IME-immune input; bilingual capsule HUD and ⌘D trace inspector.</td>
+              <td data-i18n="arch.r4">Local credential refusal and risky-action confirmation; confidence gate and generation fence; native GUI actuation (IME-immune) + bounded local workspace tools; bilingual auto-retracting capsule HUD and ⌘D trace inspector.</td>
             </tr>
           </tbody>
         </table>
@@ -455,7 +449,7 @@
       <div class="section-head">
         <p class="eyebrow" data-i18n="bench.eyebrow">Critical-Path Timing</p>
         <h2 data-i18n="bench.title">How perception disappears behind speech</h2>
-        <p data-i18n="bench.subtitle">Measured on Apple Silicon with DeepSeek V4.1 Flash SSE (thinking disabled). Prewarm overlap while speaking is shown left of 0 ms; cloud VLMs run at ~0.5–1.5 Hz and are not built for 60 fps reflex action games.</p>
+        <p data-i18n="bench.subtitle">Measured on Apple Silicon with DeepSeek V4.1 Flash SSE (thinking disabled). When audio and frames already share local memory, overlapping perception and connection warm-up with speech beats wrapping HTTP/2 models in RTP/WebRTC — reserving WebRTC for native end-to-end audio/video models.</p>
       </div>
 
       <div class="gantt-card">

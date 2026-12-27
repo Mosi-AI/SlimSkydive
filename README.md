@@ -68,45 +68,41 @@ The comparison below draws only on OpenAI's published Skydive documentation, the
 
 | | OpenAI Skydive | SlimSkydive |
 |---|---|---|
-| **Targeting** | Continuous compressed video stream backed by a proprietary grounding model. | Combines occlusion-aware Accessibility geometry, self-healing on-device OCR (with automatic CPU fallback), sparse popup & unindexed canvas text promotion, and zoomed crops before clicking small targets. |
-| **Fast motion** | Observed server-side within video sampling limits and network latency. | Tracked continuously on-device so the model reasons once the scene settles — with a confidence gate that blocks blind guesses. |
-| **Context & causality** | Stateful cloud transceiver managing long-session video history. | Dual-layer bounded memory: retains only the preceding frame as a compact visual anchor alongside action receipts, UI diffs, durable cross-task conclusions, and a 2–8 step periodic loop guard. |
-| **Stack & speed** | Custom inference stack, native audio tokens, and LiveKit WebRTC. | Native streaming tool calling over standard HTTP/2 with perception and connection warm-up overlapped with speech, reaching 660–930 ms end to end across pluggable models. |
-| **Safety & control** | Two-tier cloud safeguards and physical input preemption. | Local password refusal, risky-action prompts, strict primary-display isolation, optional `--gui-only` mode, OS-level separation of real vs. synthetic input, and a full trace inspector. |
+| **Targeting** | Continuous compressed video stream backed by a proprietary grounding model. | Occlusion-aware Accessibility geometry, on-device OCR, and zoomed crops unified under one target model across native apps, custom suites, and web canvases. |
+| **Fast motion** | Observed server-side within video sampling limits and network latency. | Tracked locally at 30 fps so the model reasons once motion settles — with a confidence gate that blocks blind guesses. |
+| **Context & causality** | Stateful cloud transceiver managing long-session video history. | Two-tier memory: lightweight working turns (single N−1 visual anchor, receipts, UI diffs) plus persistent session facts for multi-app workflows. |
+| **Execution & speed** | Custom inference stack, native audio tokens, and LiveKit WebRTC. | Native streaming tool calling over standard HTTP/2 (hybrid or pure-GUI), reaching 660–930 ms end to end across pluggable models. |
+| **Safety & control** | Two-tier cloud safeguards and physical input preemption. | Primary-display isolation, local credential refusal, risky-action prompts, 0 ms physical takeover, and a full trace inspector. |
 
 ---
 
 ## How It's Designed
 
-Most of the interesting work in a desktop assistant happens outside the model prompt. These are the decisions that shape SlimSkydive — and the tradeoffs behind them.
+Most of the real engineering in a desktop co-pilot lives outside the model prompt. Six architectural principles define SlimSkydive:
 
-### Observe locally, reason occasionally
+### 1. Observe locally, reason on demand
 
-A desktop changes at 30 to 60 frames per second, while cloud vision models respond at roughly 0.5 to 1.5 Hz. Streaming every frame to the cloud costs bandwidth and latency and still misses brief visual transitions. SlimSkydive splits the loop in two: continuous frame observation, change detection, and motion tracking run entirely, and the cloud model wakes up only when you speak or a moving scene settles. The deliberate tradeoff is scope — this architecture shines on everyday desktop workflows, turn-based tasks, and fast local tracking followed by a single decision, rather than 60 fps reflex action games.
+A desktop updates at 30 to 60 fps while cloud vision models respond at roughly 0.5 to 1.5 Hz. Streaming every frame to the cloud adds latency and still misses brief transitions. SlimSkydive splits the loop in two: screen capture, change detection, and motion tracking run continuously on-device, waking the cloud model only when you speak, a moving scene settles, or the screen changes state. It is built for real desktop work, multi-step workflows, and tracked visual decisions rather than 60 fps reflex action games.
 
-### Refuse to guess when continuity breaks
+### 2. Ground structurally, verify visually
 
-Vision models rarely say "I lost track." When an animation blurs, frames drop, or an object disappears behind another, they still emit a plausible coordinate. SlimSkydive separates confidence in *what was observed* from planning *what to do next*. If continuity was not solidly maintained through a motion sequence, execution pauses and asks for a fresh look instead of clicking blindly. You give up a few speculative attempts in exchange for behavior you can trust.
+Raw pixel coordinates drift across displays and small text; pure Accessibility trees disappear inside canvases, games, and custom-drawn apps. SlimSkydive merges both behind one numbered target model (`#ID`): Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface, on-device OCR and visual targeting seamlessly cover sparse or custom-drawn UIs, and tiny targets zoom in before clicking. Every subsequent frame also marks where the last pointer action landed (`⊕`), letting the model self-correct visually.
 
-### Ground targets structurally, then check visually
+### 3. Unify GUI and local tools in one loop
 
-Raw pixel coordinates drift across Retina displays, overlapping windows, and small text; pure Accessibility trees disappear inside canvases, games, modern delegated-`onClick` web apps, and custom-drawn Qt/GPU shells. SlimSkydive merges structural and visual grounding behind one target model: Accessibility elements are clipped against real WindowServer occlusion to find each control's largest clickable surface; sparse windows, custom dropdown popups, and unindexed web bands trigger parallel on-device OCR (with lock-serialized Neural Engine warm-up and automatic CPU fallback) and opportunistic leaf-text promotion; tiny ambiguous targets zoom in before committing. On non-native custom-drawn apps, the actuator applies a two-frame hover settle and supports hardware-`Tab` cell-by-cell table entry, while every subsequent frame marks where the previous pointer action actually landed so the model can correct misses visually.
+Instead of bolting brittle JSON scripts onto a chat loop, desktop actions and bounded local workspace tools (`read_file`, `write_file`, `edit_file`, `run_command`) share a single typed schema, one streaming tool-calling runtime, and one safety policy. When you want strict visual-only automation, a single flag (`--gui-only`) restricts the assistant purely to GUI interaction.
 
-### Keep memory compact, durable, and causal
+### 4. Separate working turns from session memory
 
-Single-screenshot loops forget what they just tried and repeat failed clicks; appending every historical screenshot inflates latency and blurs which image is current. SlimSkydive maintains a dual-layer multi-turn timeline: visual state stays capped to a single compact anchor from the preceding turn, while completed cross-task conclusions (`user goal → verified answer`) are preserved separately from high-frequency GUI action receipts so multi-stage cross-app workflows (e.g., researching financials in Chrome and then building tables and charts in WPS) never lose researched data. Read-only inspection stays separate from actions that mutate the screen, each step returns an action receipt alongside a structured before/after UI diff, and an expanded **2–8 step periodic loop guard** suppresses redirect and dialog oscillations.
+Long cross-app tasks break down in two opposite ways: piling up screenshots slows every turn, while evicting early results causes amnesia mid-workflow. SlimSkydive separates memory into two tiers: **working turns** carry only the preceding frame as a compact anchor alongside tool receipts and before/after UI diffs, while **session memory** preserves verified conclusions from completed subtasks across apps. A built-in cycle guard detects repetitive loops and breaks out early.
 
-### Parallelize the critical path — and wait on WebRTC
+### 5. Refuse to guess when continuity breaks
 
-Real-time voice demos often reach for WebRTC by default. On an HTTP/2 image-text model where screen frames and microphone audio already live in the same process memory, inserting RTP encoding, jitter buffers, and server-side frame extraction only adds latency. SlimSkydive optimizes the path that actually matters today: warming up perception and network connections while you finish speaking, and streaming compact action plans that begin settling immediately. WebRTC belongs in the roadmap for end-to-end native audio/video models, where UDP and Opus can bypass local speech transcription and TCP head-of-line blocking altogether.
+Vision models rarely say *"I lost track."* When an animation blurs, frames drop, or objects cross paths, they still emit a plausible coordinate. SlimSkydive decouples confidence in *what was observed* from planning *what to click next* — pausing to re-observe whenever local tracking continuity is uncertain.
 
-### Put the user ahead of every in-flight task
+### 6. Keep the human ahead of every action
 
-An asynchronous assistant will eventually try to act on an outdated screen unless old work can be invalidated cleanly. SlimSkydive stamps observations, plans, and actions with monotonic generation numbers so any mid-flight shift in the screen or your intent cancels stale execution before it touches the desktop. Physical mouse and keyboard events are tagged separately from synthetic ones at the OS level, so the assistant never interrupts itself — while your stop words, double-`Esc`, or a sharp move of the mouse take over locally with zero network round-trip. Sometimes that throws away a nearly finished turn; that is the right side to err on.
-
-### Ground local voice in what's on screen
-
-On-device speech recognition keeps audio private and fast, though it can stumble on domain jargon and homophones. SlimSkydive supports bilingual English and Chinese voice interaction (including bilingual Dynamic Island live status, confidence-gate notices, and auto-retracting reply capsules), feeding visible screen labels and phonetic alternatives into intent resolution while defaulting to steady turn-taking with full-duplex listening as an opt-in experiment. Short, isolated cross-language commands still trail native audio-token models — a gap noted openly in the roadmap. Beneath all of this, core rules for geometry, occlusion, tracking, tool schemas, cross-task memory, safety, and state live in a UI-free Swift 6 module guarded by **124 deterministic headless checks**, so the system stays easy to reason about as it grows.
+Monotonic generation fences invalidate stale plans the instant the screen or your intent shifts. Physical input is tagged separately from synthetic events at the OS level, so voice stops, double-`Esc`, or a sharp move of the mouse take over locally with zero network round-trip. Strict primary-display isolation (moving off-screen target windows onto the main display without disturbing secondary full-screen spaces), bilingual screen-grounded voice, local credential refusal, and risky-action confirmation all build on a UI-free Swift 6 core verified by **124 deterministic headless checks**.
 
 ---
 
@@ -116,52 +112,52 @@ On-device speech recognition keeps audio private and fast, though it can stumble
 
 ```mermaid
 flowchart LR
-    User["User (Voice / Mouse / Stop)"]
+    User["User (Bilingual Voice / Mouse / Stop)"]
     Screen["Primary Display"]
-    S1["On-Device Perception & Tracking"]
-    S2["Multi-Turn Planner (Any VLM)"]
-    Gate["Safety, Confidence & Generation Gates"]
-    Act["Native Input & Visual Feedback"]
+    S1["On-Device Perception & 30 fps Tracking"]
+    S2["Two-Tier Memory & Tool-Calling Planner"]
+    Gate["Safety, Confidence, Cycle & Generation Gates"]
+    Act["GUI + Local Tools & Ambient Capsule HUD"]
 
     User -->|"Intent"| S2
     User -->|"0 ms stop / takeover"| Gate
     Screen -->|"Frames + semantic tree"| S1
-    S1 -->|"Targets / settled events"| S2
-    S2 -->|"Action plan"| Gate
+    S1 -->|"Unified #ID targets / settled state"| S2
+    S2 -->|"Streaming tool calls"| Gate
     Gate -->|"Approved"| Act
-    Act -->|"Pointer / keys / scroll"| Screen
-    Act -->|"Status / overlay"| User
+    Act -->|"Pointer / keys / workspace tools"| Screen
+    Act -->|"Bilingual status / overlay"| User
 ```
 
 ### Control Loop
 
 ```mermaid
 flowchart TB
-    subgraph Input["1. Input & Isolation"]
-        Mic["Microphone"] --> Voice["Streaming ASR & Screen Grounding"]
-        Display["Mac Primary Display"] --> Capture["Screen Stream & Change Gate"]
+    subgraph Input["1. Input & Primary-Display Isolation"]
+        Mic["Microphone"] --> Voice["Bilingual Streaming ASR & Screen Grounding"]
+        Display["Mac Primary Display"] --> Capture["Screen Stream & Primary Workspace Guard"]
         Phys["Physical Input / Emergency Stop"] --> Arbiter["Physical vs. Synthetic Arbiter"]
     end
 
-    subgraph S1["2. Perception & Motion (On-Device)"]
+    subgraph S1["2. Unified Perception & Motion (On-Device)"]
         AX["Accessibility & Z-Order Occlusion"]
-        OCR["On-Device OCR / Layout"]
-        Targets["Versioned Target Store"]
-        Overlay["Annotated Frame & Last-Click Marker"]
-        Motion["Motion & Continuity Tracker"]
+        OCR["On-Device OCR & Visual Target Recovery"]
+        Targets["Versioned #ID Target Store"]
+        Overlay["Annotated Frame & Last-Click Marker (⊕)"]
+        Motion["30 fps Motion & Continuity Tracker"]
     end
 
-    subgraph S2["3. Planning & Memory (Cloud or Local VLM)"]
-        Session["Multi-Turn Session, UI Diffs & Loop Guard"]
-        Router["Streaming Model Router"]
+    subgraph S2["3. Memory & Tool-Calling Planner (Cloud or Local VLM)"]
+        Session["Two-Tier Memory (Session Facts + N−1 Turns + UI Diffs)"]
+        Router["Streaming Tool-Calling Router (Hybrid / --gui-only)"]
     end
 
-    subgraph Exec["4. Gates & Execution"]
-        Policy["Local Safety Policy"]
+    subgraph Exec["4. Deterministic Gates & Execution"]
+        Policy["Local Safety Policy & Cycle Guard"]
         Epistemic["Confidence Gate"]
-        Fence["Generation Execution Gate"]
-        Actuator["IME-Immune Native Input"]
-        HUD["Capsule HUD & Click-Through Overlay"]
+        Fence["Generation Execution Fence"]
+        Actuator["IME-Immune GUI + Bounded Local Tools"]
+        HUD["Bilingual Dynamic Capsule & ⌘D Trace"]
     end
 
     Display --> AX
@@ -170,17 +166,17 @@ flowchart TB
     AX --> Targets
     OCR --> Targets
     Targets --> Overlay
-    Overlay -->|"Frame + targets"| Session
+    Overlay -->|"Frame + #ID targets"| Session
     Motion -->|"Settled state"| Session
-    Voice -->|"Transcript + alternatives"| Session
-    Session <-->|"Compact context / streamed plan"| Router
+    Voice -->|"Transcript + screen context"| Session
+    Session <-->|"Two-tier context / streaming tool calls"| Router
     Session --> Policy
     Session --> Epistemic
     Motion --> Epistemic
     Policy --> Fence
     Epistemic --> Fence
-    Voice -->|"Local stop / interrupt"| Fence
-    Arbiter -->|"Instant takeover"| Fence
+    Voice -->|"0 ms local stop"| Fence
+    Arbiter -->|"0 ms takeover"| Fence
     Fence --> Actuator
     Fence --> HUD
     Actuator -->|"Drive primary display"| Display
@@ -198,11 +194,11 @@ Measured on **Apple Silicon** with the default **DeepSeek V4.1 Flash** SSE endpo
 |---|---:|---|
 | Speech endpoint → final transcript | `24 – 67 ms` | Streamed while speaking |
 | Perception (Accessibility + OCR) | **`0 ms` extra wait** | Prewarmed during speech |
-| Model TTFT + streamed action plan | `470 – 675 ms` | Prewarmed connection, compact early-stop output |
-| Local safety gate + desktop actuation | `69 – 260 ms` | Click, hotkey, scroll, or IME-immune text input |
+| Model TTFT + streamed tool call | `470 – 675 ms` | Prewarmed connection, compact output |
+| Local gates + desktop actuation | `69 – 260 ms` | Click, hotkey, scroll, or IME-immune text input |
 | **End to end (speech end → action done)** | **`660 – 930 ms`** | Sub-second interactive loop |
 
-On canvas and custom-drawn interfaces with little or no Accessibility metadata, hybrid perception typically surfaces **20–65+ clickable targets** directly.
+**Why HTTP/2 streaming before WebRTC?** When screen frames and microphone audio already share local process memory and models speak HTTP/2 image-text streaming, wrapping them in RTP encoding and jitter buffers only adds latency. SlimSkydive overlaps perception and connection warm-up with speech today, reserving WebRTC for end-to-end native audio/video models. On canvas and custom-drawn interfaces with little Accessibility metadata, unified perception typically surfaces **20–65+ clickable targets** directly.
 
 ---
 
