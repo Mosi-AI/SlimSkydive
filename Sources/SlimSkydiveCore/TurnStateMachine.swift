@@ -277,6 +277,7 @@ public enum FinalUtteranceDisposition: Equatable, Sendable {
 public struct TurnStateMachine: Equatable, Sendable {
     public private(set) var phase: TurnExecutionPhase = .idle
     public private(set) var generation: UInt64 = 0
+    public private(set) var awaitingPreemptedContinuation: Bool = false
     public var ledger = GoalLedger()
 
     public init() {}
@@ -284,11 +285,16 @@ public struct TurnStateMachine: Equatable, Sendable {
     public mutating func resetAll() {
         generation &+= 1
         phase = .idle
+        awaitingPreemptedContinuation = false
         ledger.clearAll()
     }
 
     @discardableResult
-    public mutating func abortActiveTurn(clearQueue: Bool, closeThread: Bool = false) -> Bool {
+    public mutating func abortActiveTurn(
+        clearQueue: Bool,
+        closeThread: Bool = false,
+        preserveForSpokenContinuation: Bool = false
+    ) -> Bool {
         let wasActive = phase != .idle
         generation &+= 1
         phase = .idle
@@ -296,7 +302,12 @@ public struct TurnStateMachine: Equatable, Sendable {
             ledger.queuedFollowUps.removeAll()
         }
         if closeThread {
+            awaitingPreemptedContinuation = false
             ledger.thread.markCompletedAndClose()
+        } else if preserveForSpokenContinuation && ledger.thread.isOpen {
+            awaitingPreemptedContinuation = true
+        } else {
+            awaitingPreemptedContinuation = false
         }
         return wasActive
     }
@@ -327,8 +338,10 @@ public struct TurnStateMachine: Equatable, Sendable {
     }
 
     /// Commits a user utterance into `TaskThread` purely by structured `TaskThread` state (zero lexical heuristics):
-    /// - If `thread.isOpen && thread.awaitingUserClarification` (previous turn returned structured `status == .needsUser`),
-    ///   appends the user's response onto the open `TaskThread` so original intent + clarification stay unified.
+    /// - If `thread.isOpen` and either `awaitingUserClarification` (previous turn returned `status == .needsUser`)
+    ///   or a spoken utterance preempted an active turn / pending guardrail (`awaitingPreemptedContinuation`),
+    ///   appends the utterance onto the open `TaskThread` so multi-sentence dictations and mid-flight corrections
+    ///   never lose earlier clauses.
     /// - Otherwise opens a clean fresh `TaskThread`.
     public mutating func commitGoal(
         _ rawText: String,
@@ -339,8 +352,13 @@ public struct TurnStateMachine: Equatable, Sendable {
     ) -> (resolvedGoal: String, continuedClarification: Bool, generation: UInt64) {
         var continuedClarification = false
         let cleanAlts = VoiceBoundary.deduplicateDistinctAlternatives(primary: rawText, candidates: alternatives)
+        let shouldContinue = ledger.thread.isOpen && (
+            ledger.thread.awaitingUserClarification
+                || (isSpoken && awaitingPreemptedContinuation)
+        )
+        awaitingPreemptedContinuation = false
 
-        if ledger.thread.isOpen && ledger.thread.awaitingUserClarification {
+        if shouldContinue {
             ledger.thread.appendUserClarificationOrRefinement(
                 rawText,
                 alternatives: cleanAlts,
@@ -421,18 +439,67 @@ public struct TurnStateMachine: Equatable, Sendable {
         )
         let repeatsKnownDeadAction = hitsForbiddenDeadSummary || hitsForbiddenDeadSignature
 
-        let recentIdenticalCount = ledger.recentExecutedBatches.suffix(5).filter { $0 == steps }.count
-        let recentSemanticCount = ledger.recentSemanticBatches.suffix(6).filter { $0 == semanticSignatures }.count
+        let isSingleKeyStep: Bool = {
+            guard steps.count == 1, case .hotkey(_, let mods) = steps[0] else { return false }
+            return mods.isEmpty
+        }()
+        let recentIdenticalCount: Int
+        let recentSemanticCount: Int
+        if isSingleKeyStep && steps != ledger.lastBatchSteps && !ledger.lastBatchSteps.isEmpty {
+            // Single unmodified keys (`return`, `f3`, `s`, `g`, `x`, `escape`) legitimately recur across distinct
+            // modal operations (e.g. confirm delete -> confirm add -> confirm scale). Starting a new modal key
+            // right after a universal terminator (`return`/`escape`) is a fresh operation boundary, never a loop;
+            // otherwise flag when the SAME `(prevBatch -> key)` transition repeats (e.g. `type("30") -> return` twice).
+            let prevIsSingleUnmodifiedKey: Bool = {
+                guard ledger.lastBatchSteps.count == 1, case .hotkey(_, let m) = ledger.lastBatchSteps[0], m.isEmpty else {
+                    return false
+                }
+                return true
+            }()
+            let prevBatches = ledger.recentExecutedBatches
+            var pairMatches = 0
+            if prevBatches.count >= 2 {
+                for i in 1..<prevBatches.count where prevBatches[i] == steps && prevBatches[i - 1] == ledger.lastBatchSteps {
+                    pairMatches += 1
+                }
+            }
+            // Key-to-key modal chords (`return -> s`, `s -> z`, `g -> z`) recur legitimately across consecutive
+            // transforms (only trip at 3rd identical transition); repeating identical `(type/click -> key)` still trips at 2nd.
+            let pairLimit = prevIsSingleUnmodifiedKey ? 2 : 1
+            recentIdenticalCount = pairMatches >= pairLimit ? 2 : 0
+            recentSemanticCount = 0
+        } else {
+            recentIdenticalCount = ledger.recentExecutedBatches.suffix(5).filter { $0 == steps }.count
+            recentSemanticCount = ledger.recentSemanticBatches.suffix(6).filter { $0 == semanticSignatures }.count
+        }
         let closedLoopRepeatingDeadBatch = repeatsKnownDeadAction || (
             ledger.completedNoOpVerifyCount > 0
                 && (!semanticSignatures.isEmpty && (steps == ledger.lastBatchSteps || semanticSignatures == ledger.lastSemanticBatch))
         )
+
+        // Detect periodic multi-step oscillation cycles (period k = 2..8, e.g. A->B->A->B, 4-step menu loops,
+        // 6-step browser redirect/reload loops, or 8-step chart open-edit-close loops)
+        // which otherwise evade the fixed 5-6 step single-item frequency window and burn 40+ turns repeating loops.
+        let completesPeriodicCycle: Bool = {
+            guard !semanticSignatures.isEmpty, !isSingleKeyStep else { return false }
+            let seq = ledger.recentSemanticBatches + [semanticSignatures]
+            for k in 2...8 {
+                guard seq.count >= 2 * k else { continue }
+                let tailA = seq[(seq.count - 2 * k)..<(seq.count - k)]
+                let tailB = seq[(seq.count - k)..<seq.count]
+                if Array(tailA) == Array(tailB) {
+                    return true
+                }
+            }
+            return false
+        }()
 
         let trip = repeatsKnownDeadAction
             || (steps == ledger.lastBatchSteps && ledger.consecutiveNoEffectRepeats >= 2)
             || closedLoopRepeatingDeadBatch
             || recentIdenticalCount >= 2
             || recentSemanticCount >= 2
+            || completesPeriodicCycle
         return (trip, closedLoopRepeatingDeadBatch)
     }
 
@@ -490,8 +557,8 @@ public struct TurnStateMachine: Equatable, Sendable {
             }
             if !semanticSignatures.isEmpty {
                 ledger.recentSemanticBatches.append(semanticSignatures)
-                if ledger.recentSemanticBatches.count > 10 {
-                    ledger.recentSemanticBatches.removeFirst(ledger.recentSemanticBatches.count - 10)
+                if ledger.recentSemanticBatches.count > 18 {
+                    ledger.recentSemanticBatches.removeFirst(ledger.recentSemanticBatches.count - 18)
                 }
             }
         }
@@ -543,6 +610,7 @@ public struct TurnStateMachine: Equatable, Sendable {
         case .completed:
             ledger.lastTurnCompletedGoal = true
             ledger.consecutiveNoEffectRepeats = 0
+            awaitingPreemptedContinuation = false
             ledger.thread.markCompletedAndClose()
         case .needsUser:
             ledger.lastTurnCompletedGoal = false
@@ -558,5 +626,222 @@ public struct TurnStateMachine: Equatable, Sendable {
         }
         phase = .idle
         return nil
+    }
+}
+
+/// Domain-agnostic closed-loop stagnation detector for workspace tool calls.
+/// Emits concise causal feedback directly inside the `role:"tool"` receipt when a model either
+/// repeats identical shell command outputs without verifying state, or runs many consecutive shell
+/// commands without editing/creating any target file.
+public struct RuntimeStagnationTracker: Sendable {
+    public private(set) var consecutiveCommandsWithoutFileEdit: Int = 0
+    private var lastShortCommandOutput: String = ""
+    public private(set) var consecutiveIdenticalCommandOutputs: Int = 0
+
+    public init() {}
+
+    public mutating func reset() {
+        consecutiveCommandsWithoutFileEdit = 0
+        lastShortCommandOutput = ""
+        consecutiveIdenticalCommandOutputs = 0
+    }
+
+    public mutating func recordFileMutation() {
+        consecutiveCommandsWithoutFileEdit = 0
+        lastShortCommandOutput = ""
+        consecutiveIdenticalCommandOutputs = 0
+    }
+
+    /// Records one executed `run_command` receipt and returns an optional causal `[Runtime Note: ...]`
+    /// to append onto the `role:"tool"` output right at the model's immediate attention frontier.
+    public mutating func recordRunCommand(receipt: String) -> String? {
+        consecutiveCommandsWithoutFileEdit += 1
+        let trimmed = receipt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && trimmed.count <= 240 {
+            if trimmed == lastShortCommandOutput {
+                consecutiveIdenticalCommandOutputs += 1
+            } else {
+                lastShortCommandOutput = trimmed
+                consecutiveIdenticalCommandOutputs = 1
+            }
+        } else {
+            lastShortCommandOutput = ""
+            consecutiveIdenticalCommandOutputs = 0
+        }
+
+        if consecutiveIdenticalCommandOutputs >= 2 {
+            return "\n[Runtime Note: Identical command output repeated \(consecutiveIdenticalCommandOutputs) times consecutively. Do not repeat blind patches or identical commands—verify actual state/output, use edit_file/read_file directly, or call finish if requirements are met.]"
+        }
+        if consecutiveCommandsWithoutFileEdit >= 4 {
+            return "\n[Runtime Note: \(consecutiveCommandsWithoutFileEdit) consecutive shell commands ran without modifying any workspace file via write_file/edit_file. Stop sequential probing; consolidate checks, apply the needed edit or fallback, verify once, and call finish.]"
+        }
+        return nil
+    }
+}
+
+/// Phase separation for multi-turn workspace tasks executed by fast non-reasoning models:
+/// `building -> verifying (clean context, read-only critic tools) -> repairing (clean context, <= maxRepairCycles) -> verifying`.
+/// Prevents long tool-history momentum from trapping the model in infinite patch/probe loops.
+public enum WorkspaceExecutionPhase: String, Sendable {
+    case building
+    case verifying
+    case repairing
+}
+
+public struct StagedReviewCoordinator: Sendable {
+    public let maxRepairCycles: Int
+    public let builderMaxTurnsBeforeVerify: Int
+    public let repairMaxTurnsBeforeVerify: Int
+    public let verifyMaxTurns: Int
+    public let stagnationOutputThreshold: Int
+    public let stagnationProbeThreshold: Int
+
+    public private(set) var phase: WorkspaceExecutionPhase = .building
+    public private(set) var hasWorkspaceActivity: Bool = false
+    public private(set) var hasWorkspaceMutation: Bool = false
+    public private(set) var repairCyclesUsed: Int = 0
+    public private(set) var turnsInCurrentPhase: Int = 0
+    public private(set) var lastReviewFeedback: String?
+
+    public init(
+        maxRepairCycles: Int = 2,
+        builderMaxTurnsBeforeVerify: Int = 8,
+        repairMaxTurnsBeforeVerify: Int = 9,
+        verifyMaxTurns: Int = 4,
+        stagnationOutputThreshold: Int = 3,
+        stagnationProbeThreshold: Int = 5
+    ) {
+        self.maxRepairCycles = maxRepairCycles
+        self.builderMaxTurnsBeforeVerify = builderMaxTurnsBeforeVerify
+        self.repairMaxTurnsBeforeVerify = repairMaxTurnsBeforeVerify
+        self.verifyMaxTurns = verifyMaxTurns
+        self.stagnationOutputThreshold = stagnationOutputThreshold
+        self.stagnationProbeThreshold = stagnationProbeThreshold
+    }
+
+    public mutating func reset() {
+        phase = .building
+        hasWorkspaceActivity = false
+        hasWorkspaceMutation = false
+        repairCyclesUsed = 0
+        turnsInCurrentPhase = 0
+        lastReviewFeedback = nil
+    }
+
+    public mutating func recordTurnCompleted(hasWorkspaceStep: Bool, hasFileMutation: Bool) {
+        if hasWorkspaceStep { hasWorkspaceActivity = true }
+        if hasFileMutation { hasWorkspaceMutation = true }
+        turnsInCurrentPhase += 1
+    }
+
+    /// Returns a reason string when the current Builder/Repairer turn should reset into a clean-context Critic pass.
+    public func transitionToVerifyReason(
+        stagnation: RuntimeStagnationTracker,
+        modelRequestedFinish: Bool
+    ) -> String? {
+        guard hasWorkspaceActivity, phase != .verifying else { return nil }
+        if modelRequestedFinish && hasWorkspaceMutation {
+            return "independent_verification_before_finish"
+        }
+        if stagnation.consecutiveIdenticalCommandOutputs >= stagnationOutputThreshold {
+            return "repeated_command_output_\(stagnation.consecutiveIdenticalCommandOutputs)"
+        }
+        if stagnation.consecutiveCommandsWithoutFileEdit >= stagnationProbeThreshold {
+            return "consecutive_shell_probes_\(stagnation.consecutiveCommandsWithoutFileEdit)"
+        }
+        if phase == .building && hasWorkspaceMutation && turnsInCurrentPhase >= builderMaxTurnsBeforeVerify {
+            return "builder_phase_budget_\(turnsInCurrentPhase)"
+        }
+        if phase == .repairing && turnsInCurrentPhase >= repairMaxTurnsBeforeVerify {
+            return "repair_phase_budget_\(turnsInCurrentPhase)"
+        }
+        return nil
+    }
+
+    public var verifyBudgetExhausted: Bool {
+        phase == .verifying && turnsInCurrentPhase >= verifyMaxTurns
+    }
+
+    /// Tool surface exposed to the model for the current turn:
+    /// full workspace+desktop tools while building/repairing, read-only critic tools for the first
+    /// 2 inspection turns of `.verifying`, and explicit binary verdict tools (`finish` / `request_repair`)
+    /// once inspection turns are spent so verification always reaches a concrete decision.
+    public var currentToolSurface: ToolSurface {
+        guard phase == .verifying else { return .full }
+        return turnsInCurrentPhase >= 2 ? .verdictOnly : .verification
+    }
+
+    public mutating func enterVerification() {
+        phase = .verifying
+        turnsInCurrentPhase = 0
+    }
+
+    /// Transitions from Critic back to a clean-context Repair pass if budget remains.
+    /// Returns `false` when `maxRepairCycles` has already been exhausted.
+    public mutating func beginRepairCycle(defects: String) -> Bool {
+        guard repairCyclesUsed < maxRepairCycles else { return false }
+        repairCyclesUsed += 1
+        phase = .repairing
+        turnsInCurrentPhase = 0
+        lastReviewFeedback = defects
+        return true
+    }
+
+    public static func verificationPrompt(
+        goal: String,
+        workspaceListing: String? = nil,
+        priorDefects: String? = nil,
+        hasVisualAttachment: Bool
+    ) -> String {
+        let visualLine = hasVisualAttachment
+            ? "An updated output image is attached below; inspect it carefully alongside the log/file checks."
+            : "No visual output image is currently attached."
+        let filesSection = (workspaceListing?.isEmpty == false)
+            ? "\n=== WORKSPACE FILES ===\n\(workspaceListing!)\n"
+            : ""
+        let priorSection = (priorDefects?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? "\n=== PRIOR DEFECTS TO CONFIRM FIXED ===\n\(priorDefects!.trimmingCharacters(in: .whitespacesAndNewlines))\nConfirm every item above is genuinely resolved (do NOT approve unchanged outputs).\n"
+            : ""
+        return """
+        === INDEPENDENT VERIFICATION PHASE ===
+        \(visualLine)
+        \(filesSection)\(priorSection)
+        === ORIGINAL USER GOAL ===
+        \(goal)
+
+        === VERIFICATION INSTRUCTIONS ===
+        Run at most ONE consolidated read-only `run_command` (or `read_file`) to confirm required files exist, execution exits cleanly with 0 errors and 0 warnings, and requirements are satisfied. Do NOT modify or rewrite files in this phase.
+        - If every requirement passes cleanly and any visual output meets the requested bar: call `finish(summary)` immediately.
+        - If concrete defects remain (errors, warnings, missing outputs, or clear visual/framing problems): call `request_repair(defects)` with a concise numbered list of exact fixes needed (include file paths and line numbers when known).
+        """
+    }
+
+    public static func repairPrompt(
+        goal: String,
+        defects: String,
+        cycle: Int,
+        maxCycles: Int,
+        workspaceListing: String? = nil,
+        hasVisualAttachment: Bool
+    ) -> String {
+        let visualLine = hasVisualAttachment
+            ? "The latest rendered/output image is attached below."
+            : "No rendered/output image is attached yet."
+        let filesSection = (workspaceListing?.isEmpty == false)
+            ? "\n=== WORKSPACE FILES ===\n\(workspaceListing!)\n"
+            : ""
+        return """
+        === FOCUSED REPAIR PHASE (Cycle \(cycle)/\(maxCycles)) ===
+        \(visualLine)
+        \(filesSection)
+        === ORIGINAL USER GOAL ===
+        \(goal)
+
+        === VERIFICATION DEFECTS TO FIX ===
+        \(defects)
+
+        === INSTRUCTIONS ===
+        Fix ONLY the concrete defects listed above (use `read_file` to inspect exact lines, `edit_file` for minimal targeted patches, and `run_command` once to rebuild/re-render and confirm zero errors/warnings). Avoid sequential shell probing loops or full-file rewrites when targeted edits suffice. Call `finish` as soon as the fixes are verified.
+        """
     }
 }

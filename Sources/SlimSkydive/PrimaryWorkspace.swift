@@ -43,10 +43,14 @@ struct PrimaryWorkspace {
     }
 
     func placement(
-        for bounds: CGRect, visible: [ObservationHandleStore.OnScreenWindowRecord], moveRequested: Bool
+        for bounds: CGRect,
+        visible: [ObservationHandleStore.OnScreenWindowRecord],
+        moveRequested: Bool,
+        canRetryMove: Bool = false
     ) -> Placement {
         if !geometry.containsWindow(bounds) {
-            guard !moveRequested, let destination = geometry.relocationDestinationIfOffPrimary(for: bounds)
+            guard (!moveRequested || canRetryMove),
+                let destination = geometry.relocationDestinationIfOffPrimary(for: bounds)
             else { return .wait }
             return .move(destination)
         }
@@ -60,11 +64,23 @@ struct PrimaryWorkspace {
         guard pid > 0, pid != getpid(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.09)
-        guard let window = ObservationHandleStore.copyElement(app, kAXFocusedWindowAttribute)
-            ?? ObservationHandleStore.copyElement(app, kAXMainWindowAttribute),
-            ObservationHandleStore.copyValue(window, kAXMinimizedAttribute) as? Bool != true
-        else { return nil }
-        return window
+        func isSubstantive(_ w: AXUIElement) -> Bool {
+            if ObservationHandleStore.copyValue(w, kAXMinimizedAttribute) as? Bool == true { return false }
+            if let subrole = ObservationHandleStore.copyString(w, kAXSubroleAttribute), subrole == "AXUnknown" {
+                return false
+            }
+            if let b = ObservationHandleStore.copyBounds(w), b.height < 100 || b.width < 120 {
+                return false
+            }
+            return true
+        }
+        if let fw = ObservationHandleStore.copyElement(app, kAXFocusedWindowAttribute), isSubstantive(fw) {
+            return fw
+        }
+        if let mw = ObservationHandleStore.copyElement(app, kAXMainWindowAttribute), isSubstantive(mw) {
+            return mw
+        }
+        return nil
     }
 
     func activeWindowIsOffPrimaryFullscreen() -> Bool {
@@ -183,13 +199,42 @@ struct PrimaryWorkspace {
         return true
     }
 
+    private static func elapsedMs(since origin: ContinuousClock.Instant) -> Int {
+        let d = origin.duration(to: .now)
+        return Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private func isOnPrimaryAndVisible(
+        bounds: CGRect,
+        visible: [ObservationHandleStore.OnScreenWindowRecord]
+    ) -> Bool {
+        guard geometry.containsWindow(bounds) else { return false }
+        return visible.contains { record in
+            record.pid == pid && record.isOnPrimary && geometry.containsWindow(record.bounds)
+                && ObservationHandleStore.rectMatchScore(bounds, record.bounds) >= 0.9
+        }
+    }
+
+    private func isPositionSettable(_ window: AXUIElement) -> Bool {
+        var posSettable: DarwinBoolean = false
+        if AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &posSettable) == .success {
+            return posSettable.boolValue
+        }
+        return true
+    }
+
     /// Bound the wait for an asynchronously created window. After a write,
     /// only the same window may satisfy the request. Never move a replacement.
     func placeAfterLaunch(ticket: ActionGate.Ticket, gate: ActionGate) async throws -> Outcome {
-        var deadline = ContinuousClock.now.advanced(by: .seconds(2.5))
+        let start = ContinuousClock.now
+        var deadline = start.advanced(by: .seconds(2.5))
         var moved: AXUIElement?
         var spawnedFromFullscreen: AXUIElement?
+        var spawnedNewWithoutFocus = false
+        var exitedFullscreenOnNew: AXUIElement?
         var menuAttempts = 0
+        var lastRaiseMs: Int = -1000
+        var stability = RelocationStabilityState()
         repeat {
             try Task.checkCancellation()
             guard await gate.awaitReady(ticket) else { throw CancellationError() }
@@ -202,26 +247,35 @@ struct PrimaryWorkspace {
                 if let moved, !CFEqual(moved, window) { throw PrimaryWindowFailure.focusChanged }
                 ObservationHandleStore.invalidateWindowListCache()
                 let visible = ObservationHandleStore.onScreenPrimaryWindows(geometry: geometry)
-                switch placement(for: bounds, visible: visible, moveRequested: moved != nil) {
-                case .ready:
-                    guard gate.isValid(ticket), !Task.isCancelled else { throw CancellationError() }
-                    if spawnedFromFullscreen != nil {
-                        Stage.record(.windowRelocatedToPrimary)
-                        return .createdNewOnPrimary
+                let nowMs = Self.elapsedMs(since: start)
+                let onPrimaryVisible = isOnPrimaryAndVisible(bounds: bounds, visible: visible)
+                if onPrimaryVisible {
+                    switch stability.evaluate(nowMs: nowMs, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false) {
+                    case .ready:
+                        guard gate.isValid(ticket), !Task.isCancelled else { throw CancellationError() }
+                        if spawnedFromFullscreen != nil || spawnedNewWithoutFocus {
+                            Stage.record(.windowRelocatedToPrimary)
+                            return .createdNewOnPrimary
+                        }
+                        if moved != nil {
+                            Stage.record(.windowRelocatedToPrimary)
+                            return .movedToPrimary
+                        }
+                        return .alreadyOnPrimary
+                    case .wait, .requestMove:
+                        break
                     }
-                    if moved != nil {
-                        Stage.record(.windowRelocatedToPrimary)
-                        return .movedToPrimary
-                    }
-                    return .alreadyOnPrimary
-                case .move(let destination):
-                    if ObservationHandleStore.copyValue(window, "AXFullScreen") as? Bool == true {
-                        if spawnedFromFullscreen == nil, menuAttempts < 4 {
+                } else if !geometry.containsWindow(bounds),
+                    let destination = geometry.relocationDestinationIfOffPrimary(for: bounds)
+                {
+                    let isFS = (ObservationHandleStore.copyValue(window, "AXFullScreen") as? Bool == true)
+                    if isFS {
+                        if spawnedFromFullscreen == nil, !spawnedNewWithoutFocus, menuAttempts < 4 {
                             menuAttempts += 1
                             switch triggerNewWindowMenuItem() {
                             case .pressed:
                                 spawnedFromFullscreen = window
-                                deadline = ContinuousClock.now.advanced(by: .seconds(3))
+                                deadline = ContinuousClock.now.advanced(by: .seconds(4))
                                 try await Task.sleep(for: .milliseconds(100))
                                 continue
                             case .failed:
@@ -231,13 +285,67 @@ struct PrimaryWorkspace {
                                 break
                             }
                         }
+                        // On macOS, a brand-new window spawned from an app already in fullscreen on a secondary
+                        // monitor often inherits native fullscreen on that secondary Space. Exit fullscreen ONLY
+                        // on that newly spawned window (leaving the user's original fullscreen window untouched),
+                        // then wait for the Space exit animation to finish before moving it to the Primary Display.
+                        if spawnedFromFullscreen != nil || spawnedNewWithoutFocus {
+                            if exitedFullscreenOnNew == nil {
+                                exitedFullscreenOnNew = window
+                                guard gate.admitStep(ticket, condition: !Task.isCancelled) else { throw CancellationError() }
+                                let err = AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse)
+                                stability.markExitedFullscreen(atMs: nowMs)
+                                Stage.menuTrigger("exitFSNew", code: err.rawValue)
+                                deadline = ContinuousClock.now.advanced(by: .seconds(6))
+                            }
+                            try await Task.sleep(for: .milliseconds(80))
+                            continue
+                        }
                         throw PrimaryWindowFailure.moveDenied
                     }
-                    Stage.record(.windowMoveRequested)
-                    try move(window, from: bounds, to: destination, ticket: ticket, gate: gate)
-                    moved = window
-                case .wait:
-                    break
+                    let posSettable = isPositionSettable(window)
+                    if stability.evaluate(nowMs: nowMs, boundsOnPrimaryAndVisible: false, posSettable: posSettable, isFullScreen: false) == .requestMove {
+                        Stage.record(.windowMoveRequested)
+                        try move(window, from: bounds, to: destination, ticket: ticket, gate: gate)
+                        moved = window
+                        stability.markMoved(atMs: nowMs)
+                        let floor = ContinuousClock.now.advanced(by: .seconds(2))
+                        if deadline < floor { deadline = floor }
+                    }
+                } else {
+                    // AX bounds already sit on Primary, but WindowServer doesn't show a full-size window yet
+                    // (e.g. macOS Stage Manager shelved it into the side thumbnail strip). Re-activate & raise!
+                    if (nowMs - lastRaiseMs) >= 450 {
+                        lastRaiseMs = nowMs
+                        if gate.admitStep(ticket, condition: !Task.isCancelled) {
+                            NSRunningApplication(processIdentifier: pid)?.activate()
+                            _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                        }
+                    }
+                    _ = stability.evaluate(nowMs: nowMs, boundsOnPrimaryAndVisible: false, posSettable: false, isFullScreen: false)
+                }
+            } else if !spawnedNewWithoutFocus,
+                spawnedFromFullscreen == nil,
+                moved == nil,
+                menuAttempts < 4,
+                Self.elapsedMs(since: start) >= 450,
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                ObservationHandleStore.topmostOnScreenPrimaryWindow(ofPID: pid, geometry: geometry) == nil
+            {
+                // App is active with zero visible AX windows on current Space (e.g. all windows sit on inactive
+                // fullscreen Spaces or are minimized/closed): invoke "New Window" via AX menu once.
+                menuAttempts += 1
+                switch triggerNewWindowMenuItem() {
+                case .pressed:
+                    spawnedNewWithoutFocus = true
+                    deadline = ContinuousClock.now.advanced(by: .seconds(6))
+                    try await Task.sleep(for: .milliseconds(100))
+                    continue
+                case .failed:
+                    try await Task.sleep(for: .milliseconds(100))
+                    continue
+                case .unavailable:
+                    menuAttempts = 4
                 }
             }
             try await Task.sleep(for: .milliseconds(60))
@@ -250,8 +358,12 @@ struct PrimaryWorkspace {
         ticket: ActionGate.Ticket,
         gate: ActionGate
     ) async throws -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        let start = ContinuousClock.now
+        var deadline = start.advanced(by: .seconds(5))
         var moved: AXUIElement?
+        var exitedFullscreenOnNew: AXUIElement?
+        var lastRaiseMs: Int = -1000
+        var stability = RelocationStabilityState()
         repeat {
             try Task.checkCancellation()
             guard await gate.awaitReady(ticket) else { throw CancellationError() }
@@ -263,18 +375,49 @@ struct PrimaryWorkspace {
                 if let moved, !CFEqual(moved, window) { throw PrimaryWindowFailure.focusChanged }
                 ObservationHandleStore.invalidateWindowListCache()
                 let visible = ObservationHandleStore.onScreenPrimaryWindows(geometry: geometry)
-                switch placement(for: bounds, visible: visible, moveRequested: moved != nil) {
-                case .ready:
-                    Stage.record(.windowRelocatedToPrimary)
-                    return true
-                case .move(let destination):
-                    guard ObservationHandleStore.copyValue(window, "AXFullScreen") as? Bool != true
-                    else { throw PrimaryWindowFailure.moveDenied }
-                    Stage.record(.windowMoveRequested)
-                    try move(window, from: bounds, to: destination, ticket: ticket, gate: gate)
-                    moved = window
-                case .wait:
-                    break
+                let nowMs = Self.elapsedMs(since: start)
+                let onPrimaryVisible = isOnPrimaryAndVisible(bounds: bounds, visible: visible)
+                if onPrimaryVisible {
+                    if stability.evaluate(nowMs: nowMs, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false) == .ready {
+                        guard gate.isValid(ticket), !Task.isCancelled else { throw CancellationError() }
+                        Stage.record(.windowRelocatedToPrimary)
+                        return true
+                    }
+                } else if !geometry.containsWindow(bounds),
+                    let destination = geometry.relocationDestinationIfOffPrimary(for: bounds)
+                {
+                    if ObservationHandleStore.copyValue(window, "AXFullScreen") as? Bool == true {
+                        if exitedFullscreenOnNew == nil {
+                            exitedFullscreenOnNew = window
+                            guard gate.admitStep(ticket, condition: !Task.isCancelled) else { throw CancellationError() }
+                            let err = AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse)
+                            stability.markExitedFullscreen(atMs: nowMs)
+                            Stage.menuTrigger("exitFSNewURL", code: err.rawValue)
+                            deadline = ContinuousClock.now.advanced(by: .seconds(6))
+                        }
+                        try await Task.sleep(for: .milliseconds(80))
+                        continue
+                    }
+                    let posSettable = isPositionSettable(window)
+                    if stability.evaluate(nowMs: nowMs, boundsOnPrimaryAndVisible: false, posSettable: posSettable, isFullScreen: false) == .requestMove {
+                        Stage.record(.windowMoveRequested)
+                        try move(window, from: bounds, to: destination, ticket: ticket, gate: gate)
+                        moved = window
+                        stability.markMoved(atMs: nowMs)
+                        let floor = ContinuousClock.now.advanced(by: .seconds(2))
+                        if deadline < floor { deadline = floor }
+                    }
+                } else {
+                    // AX bounds already sit on Primary, but WindowServer doesn't show a full-size window yet
+                    // (e.g. macOS Stage Manager shelved it into the side thumbnail strip). Re-activate & raise!
+                    if (nowMs - lastRaiseMs) >= 450 {
+                        lastRaiseMs = nowMs
+                        if gate.admitStep(ticket, condition: !Task.isCancelled) {
+                            NSRunningApplication(processIdentifier: pid)?.activate()
+                            _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                        }
+                    }
+                    _ = stability.evaluate(nowMs: nowMs, boundsOnPrimaryAndVisible: false, posSettable: false, isFullScreen: false)
                 }
             }
             try await Task.sleep(for: .milliseconds(60))

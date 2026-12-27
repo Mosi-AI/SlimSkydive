@@ -100,6 +100,24 @@ final class AppHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !CommandLine.arguments.contains("--background") {
                 showHUD()
             }
+            if CommandLine.arguments.contains("--auto-start-voice") {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    self?.session.startSession(withVoice: true)
+                }
+            } else if let idx = CommandLine.arguments.firstIndex(of: "--submit-text"),
+                idx + 1 < CommandLine.arguments.count
+            {
+                let prompt = CommandLine.arguments[idx + 1]
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    self.session.startSession(withVoice: false)
+                    try? await Task.sleep(for: .milliseconds(1400))
+                    self.session.draftText = prompt
+                    self.session.submitTextDraft()
+                }
+            }
         }
     }
 
@@ -276,20 +294,25 @@ final class AppHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
         win.contentView = NSHostingView(rootView: DebugPanelView(traceStore: session.debugTrace))
         win.delegate = self
 
-        // Place on a secondary monitor automatically when available so Primary Display stays clean!
+        // Place on a secondary monitor automatically when available so Primary Display stays clean,
+        // unless `--debug-on-primary` is explicitly requested (e.g. for single-screen demo recordings).
         let primaryID = PrimaryScreen.displayID
-        let secondaryScreen = NSScreen.screens.first {
+        let debugOnPrimary = CommandLine.arguments.contains("--debug-on-primary")
+        let secondaryScreen = debugOnPrimary ? nil : NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32) != primaryID
         }
         let targetVisible = (secondaryScreen ?? PrimaryScreen.nsScreen ?? NSScreen.main)?.visibleFrame
             ?? NSRect(x: 80, y: 80, width: 1200, height: 800)
 
-        let w = min(980, targetVisible.width - 40)
-        let h = min(680, targetVisible.height - 40)
+        let w = min(debugOnPrimary ? 1160 : 980, targetVisible.width - 40)
+        let h = min(debugOnPrimary ? 620 : 680, targetVisible.height - (debugOnPrimary ? 310 : 40))
+        let y = debugOnPrimary
+            ? max(targetVisible.minY + 32, targetVisible.maxY - 280 - h)
+            : round(targetVisible.midY - h / 2)
         win.setFrame(
             NSRect(
                 x: round(targetVisible.midX - w / 2),
-                y: round(targetVisible.midY - h / 2),
+                y: y,
                 width: w,
                 height: h
             ),

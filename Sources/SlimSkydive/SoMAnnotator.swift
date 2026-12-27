@@ -211,8 +211,8 @@ public enum SoMAnnotator {
     /// so the VLM directly compares the previous screen state against the live full-res frame with minimal upload cost.
     public static func renderCompactThumbnailJPEG(
         cgImage: CGImage,
-        maxWidth: Int = 672,
-        jpegQuality: Double = 0.42
+        maxWidth: Int = 960,
+        jpegQuality: Double = 0.62
     ) -> Data? {
         let srcW = cgImage.width
         let srcH = cgImage.height
@@ -292,8 +292,8 @@ public enum SoMAnnotator {
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
 
-        let stepX = rw <= 180 ? 25 : (rw <= 420 ? 50 : 100)
-        let stepY = rh <= 180 ? 25 : (rh <= 420 ? 50 : 100)
+        let stepX = rw <= 160 ? 10 : (rw <= 400 ? 20 : (rw <= 600 ? 50 : 100))
+        let stepY = rh <= 160 ? 10 : (rh <= 400 ? 20 : (rh <= 600 ? 50 : 100))
         let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 10.5, nil)
         let labelColor = CGColor(red: 1, green: 1, blue: 1, alpha: 0.98)
         let pillBg = CGColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 0.80)
@@ -444,6 +444,80 @@ public enum SoMAnnotator {
                 let pw = ceil(bounds.width) + 5.0
                 let ph: CGFloat = 11.5
                 let pillRect = CGRect(x: tickLen + 1.5, y: y - ph * 0.5, width: pw, height: ph)
+                let path = CGPath(roundedRect: pillRect, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil)
+                ctx.addPath(path)
+                ctx.setFillColor(pillBg)
+                ctx.fillPath()
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(
+                    x: pillRect.minX + (pw - bounds.width) * 0.5 - bounds.minX,
+                    y: pillRect.minY + (ph - bounds.height) * 0.5 - bounds.minY
+                )
+                CTLineDraw(line, ctx)
+            }
+        }
+
+        // Bottom horizontal ruler (x = 50..950)
+        for step in stride(from: 50, through: 950, by: 50) {
+            let x = (CGFloat(step) / 1000.0) * fW
+            let isMajor = (step % 100 == 0)
+            let tickLen: CGFloat = isMajor ? 7.0 : 4.0
+
+            ctx.setStrokeColor(tickShadow)
+            ctx.setLineWidth(2.2)
+            ctx.move(to: CGPoint(x: x, y: 0))
+            ctx.addLine(to: CGPoint(x: x, y: tickLen))
+            ctx.strokePath()
+
+            ctx.setStrokeColor(tickStroke)
+            ctx.setLineWidth(1.2)
+            ctx.move(to: CGPoint(x: x, y: 0))
+            ctx.addLine(to: CGPoint(x: x, y: tickLen))
+            ctx.strokePath()
+
+            if isMajor, let attrStr = CFAttributedStringCreate(nil, "\(step)" as CFString, attrs as CFDictionary) {
+                let line = CTLineCreateWithAttributedString(attrStr)
+                let bounds = CTLineGetBoundsWithOptions(line, [])
+                let pw = ceil(bounds.width) + 5.0
+                let ph: CGFloat = 11.5
+                let pillRect = CGRect(x: x - pw * 0.5, y: tickLen + 1.0, width: pw, height: ph)
+                let path = CGPath(roundedRect: pillRect, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil)
+                ctx.addPath(path)
+                ctx.setFillColor(pillBg)
+                ctx.fillPath()
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(
+                    x: pillRect.minX + (pw - bounds.width) * 0.5 - bounds.minX,
+                    y: pillRect.minY + (ph - bounds.height) * 0.5 - bounds.minY
+                )
+                CTLineDraw(line, ctx)
+            }
+        }
+
+        // Right vertical ruler (y = 50..950, top-down 0..1000) — grounds coordinates on far-right inspector rails!
+        for step in stride(from: 50, through: 950, by: 50) {
+            let y = fH - (CGFloat(step) / 1000.0) * fH
+            let isMajor = (step % 100 == 0)
+            let tickLen: CGFloat = isMajor ? 7.0 : 4.0
+
+            ctx.setStrokeColor(tickShadow)
+            ctx.setLineWidth(2.2)
+            ctx.move(to: CGPoint(x: fW, y: y))
+            ctx.addLine(to: CGPoint(x: fW - tickLen, y: y))
+            ctx.strokePath()
+
+            ctx.setStrokeColor(tickStroke)
+            ctx.setLineWidth(1.2)
+            ctx.move(to: CGPoint(x: fW, y: y))
+            ctx.addLine(to: CGPoint(x: fW - tickLen, y: y))
+            ctx.strokePath()
+
+            if isMajor, let attrStr = CFAttributedStringCreate(nil, "\(step)" as CFString, attrs as CFDictionary) {
+                let line = CTLineCreateWithAttributedString(attrStr)
+                let bounds = CTLineGetBoundsWithOptions(line, [])
+                let pw = ceil(bounds.width) + 5.0
+                let ph: CGFloat = 11.5
+                let pillRect = CGRect(x: fW - tickLen - pw - 1.5, y: y - ph * 0.5, width: pw, height: ph)
                 let path = CGPath(roundedRect: pillRect, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil)
                 ctx.addPath(path)
                 ctx.setFillColor(pillBg)

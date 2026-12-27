@@ -141,7 +141,8 @@ actor WorldStateCache {
         forceFreshPerception: Bool = false
     ) async -> PreparedWorldSnapshot? {
         let epoch = currentMutationEpoch
-        let baseFrame = forceFreshPerception ? nil : (latestCached?.frame ?? fallbackFrame)
+        let mutated = (latestCached?.mutationEpoch != epoch)
+        let baseFrame = (forceFreshPerception || mutated) ? nil : (latestCached?.frame ?? fallbackFrame)
         let freshFrame = stream?.snapshotIfChangedOrStale(cachedFrame: baseFrame) ?? fallbackFrame
 
         if !forceFreshPerception,
@@ -171,6 +172,7 @@ actor WorldStateCache {
         // is unchanged, the scene graph (`UIContextSnapshot` & `#ref` handles) is causally invariant—only the `⊕` reticle moved!
         // Skipped whenever `forceFreshPerception == true` (e.g. post-`wait` SPA hydration or timeout re-check).
         if !forceFreshPerception,
+            !mutated,
             let retained = lastRetainedScene,
             !targetFrame.signature.diff(from: retained.frame.signature).hasAnyLocalizedFeedback,
             let retainedCtx = retained.uiContext,
@@ -235,8 +237,9 @@ actor WorldStateCache {
             // (a) Pre-rasterize `1344×756` base screenshot + `0..1000` calibrated edge rulers on a background core,
             // (b) Speculative ANE Vision OCR when active window had non-rich 2D spatial AX coverage,
             // (c) `AXInspector` primary window scene graph + concurrent menu/workspace metadata scan.
+            let uploadMaxEdge = (hintCoverage != .rich) ? 1344 : SoMAnnotator.defaultUploadMaxLongEdge
             let baseCanvasTask = Task.detached(priority: .userInitiated) {
-                SoMAnnotator.prepareBaseCanvas(cgImage: targetFrame.cgImage)
+                SoMAnnotator.prepareBaseCanvas(cgImage: targetFrame.cgImage, maxLongEdge: uploadMaxEdge)
             }
 
             let speculativeVision: Task<(items: [VisionPerception.DetectedItem], durationMs: Double), Never>? =

@@ -104,15 +104,29 @@ public enum AgentStep: Codable, Equatable, Sendable {
         settleMs: Int,
         maxWaitMs: Int
     )
+    case readFile(path: String, startLine: Int?, endLine: Int?)
+    case writeFile(path: String, content: String, overwrite: Bool)
+    case editFile(path: String, target: String, replacement: String)
+    case runCommand(command: String, cwd: String?, timeoutMs: Int)
 
     /// Strict separation between side-effect-free perception/timing tools and OS-mutating actions:
-    /// Read-only tools (`zoom`, `observe`, `wait`) MUST NEVER run pixel-diff dead-action checks,
+    /// Read-only tools (`zoom`, `observe`, `wait`, `read_file`) MUST NEVER run pixel-diff dead-action checks,
     /// receive `[未引起界面响应]` stamps, or enter `forbiddenDeadActions`.
     public var isReadOnlyObservationTool: Bool {
         switch self {
-        case .zoom, .observe, .wait:
+        case .zoom, .observe, .wait, .readFile:
             return true
-        case .click, .move, .drag, .scroll, .type, .hotkey, .invokeMenu, .openApp, .openURL:
+        case .click, .move, .drag, .scroll, .type, .hotkey, .invokeMenu, .openApp, .openURL, .writeFile, .editFile, .runCommand:
+            return false
+        }
+    }
+
+    /// Controlled local workspace tools whose outcome comes from exit codes / byte counts / file slices, not screen pixels.
+    public var isWorkspaceTool: Bool {
+        switch self {
+        case .readFile, .writeFile, .editFile, .runCommand:
+            return true
+        default:
             return false
         }
     }
@@ -151,7 +165,7 @@ public enum AgentStep: Codable, Equatable, Sendable {
             let preview = text.count > 24 ? String(text.prefix(24)) + "…" : text
             let target = (ref != nil || (x != nil && y != nil)) ? " 到 \(describeTarget(ref: ref, x: x, y: y))" : ""
             return "输入「\(preview)」\(target)" + (submit ? " 并回车" : "")
-        case .drag, .hotkey, .invokeMenu, .openApp, .openURL, .wait, .zoom, .observe:
+        case .drag, .hotkey, .invokeMenu, .openApp, .openURL, .wait, .zoom, .observe, .readFile, .writeFile, .editFile, .runCommand:
             return summary
         }
     }
@@ -163,7 +177,7 @@ public enum AgentStep: Codable, Equatable, Sendable {
         switch self {
         case .openApp, .openURL, .scroll, .move:
             return true
-        case .click, .drag, .type, .hotkey, .invokeMenu, .wait, .zoom, .observe:
+        case .click, .drag, .type, .hotkey, .invokeMenu, .wait, .zoom, .observe, .readFile, .writeFile, .editFile, .runCommand:
             return false
         }
     }
@@ -196,9 +210,9 @@ public enum AgentStep: Codable, Equatable, Sendable {
             return "move:\((x ?? 0) / 80):\((y ?? 0) / 80)"
 
         case .drag(let fx, let fy, let tx, let ty):
-            let dxBucket = (tx - fx) / 80
-            let dyBucket = (ty - fy) / 80
-            return "drag:\(dxBucket):\(dyBucket)"
+            // Include quantized start & end regions (40 normalized units) so dragging distinct items/cards
+            // across different rows or columns never collides with a prior drag of the same relative delta.
+            return "drag:(\(fx / 40),\(fy / 40))->(\(tx / 40),\(ty / 40))"
 
         case .scroll(_, _, _, let dx, let dy):
             let dir = abs(dy) >= abs(dx) ? (dy >= 0 ? "down" : "up") : (dx >= 0 ? "right" : "left")
@@ -232,7 +246,37 @@ public enum AgentStep: Codable, Equatable, Sendable {
                 return "observe:\(r.x / 50):\(r.y / 50):\(r.width / 50):\(r.height / 50)"
             }
             return "observe:window"
+
+        case .readFile(let path, let startLine, let endLine):
+            return "read_file:\(path.lowercased()):\(startLine ?? 0):\(endLine ?? 0)"
+
+        case .writeFile(let path, let content, _):
+            return "write_file:\(path.lowercased()):\(Self.stableFNV1aHex(content))"
+
+        case .editFile(let path, let target, let replacement):
+            return "edit_file:\(path.lowercased()):\(Self.stableFNV1aHex(target + "=>" + replacement))"
+
+        case .runCommand(let command, let cwd, _):
+            // Normalize counter digits inside identifier-numbered filenames (e.g. probe8.py vs probe9.py)
+            // without collapsing distinct numeric arguments like line ranges (`sed -n '1,100p'`) or tuning constants.
+            let normalizedCmd = command
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(
+                    of: #"([A-Za-z_][A-Za-z0-9_-]*?)\d+(\.[A-Za-z0-9]+)"#,
+                    with: "$1#$2",
+                    options: .regularExpression
+                )
+            return "run_command:\((cwd ?? "").lowercased()):\(Self.stableFNV1aHex(normalizedCmd))"
         }
+    }
+
+    private static func stableFNV1aHex(_ string: String) -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in string.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return String(hash, radix: 16)
     }
 
     public var summary: String {
@@ -257,8 +301,10 @@ public enum AgentStep: Codable, Equatable, Sendable {
             let target = ref.map { " #\($0)" } ?? (x != nil && y != nil ? " (\(x!),\(y!))" : "")
             return "输入「\(preview)」\(target)" + (submit ? " 并回车" : "")
         case .hotkey(let key, let modifiers):
-            let prefix = modifiers.isEmpty ? "" : modifiers.map(\.rawValue).joined(separator: "+") + "+"
-            return "快捷键 \(prefix)\(key)"
+            if modifiers.isEmpty {
+                return "按键 \(key)"
+            }
+            return "快捷键 \(modifiers.map(\.rawValue).joined(separator: "+"))+\(key)"
         case .invokeMenu(let path):
             return "菜单「\(path)」"
         case .openApp(let name):
@@ -272,6 +318,77 @@ public enum AgentStep: Codable, Equatable, Sendable {
         case .observe(_, let anchors, _, _, let maxWaitMs):
             let anchorTag = anchors.isEmpty ? "自动时空追踪" : "追踪 \(anchors.map(\.id).joined(separator: "/"))"
             return "持续盯屏观测 (\(anchorTag), 最长 \(maxWaitMs / 1000)s)"
+        case .readFile(let path, let startLine, let endLine):
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            if let s = startLine, let e = endLine {
+                return "读取文件 \(name) (\(s)–\(e)行)"
+            } else if let s = startLine {
+                return "读取文件 \(name) (自第\(s)行)"
+            }
+            return "读取文件 \(name)"
+        case .writeFile(let path, let content, _):
+            return "写入文件 \(URL(fileURLWithPath: path).lastPathComponent) (\(content.utf8.count)B)"
+        case .editFile(let path, _, _):
+            return "编辑文件 \(URL(fileURLWithPath: path).lastPathComponent)"
+        case .runCommand(let command, _, _):
+            return "运行命令：\(command.prefix(64))"
+        }
+    }
+
+    /// Natural-language action label for user-facing HUD display (never exposes raw pixel coordinates or internal `#ID`s).
+    public func humanDisplaySummary(in context: UIContextSnapshot?) -> String {
+        func friendlyLabel(for ref: String?) -> String? {
+            guard let ref, let el = context?.element(forRef: ref) else { return nil }
+            let clean = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : String(clean.prefix(22))
+        }
+        switch self {
+        case .click(let ref, _, _, let button, let count, _):
+            let verb = button == .right ? "右键点击" : (count >= 2 ? "双击" : "点击")
+            if let label = friendlyLabel(for: ref) {
+                return "\(verb)「\(label)」"
+            }
+            return "\(verb)页面元素"
+        case .move(let ref, _, _):
+            if let label = friendlyLabel(for: ref) {
+                return "移至「\(label)」"
+            }
+            return "移动指针"
+        case .drag:
+            return "拖拽页面元素"
+        case .scroll(_, _, _, let dx, let dy):
+            let dir = abs(dy) >= abs(dx) ? (dy >= 0 ? "向下" : "向上") : (dx >= 0 ? "向右" : "向左")
+            return "\(dir)滚动页面"
+        case .type(let text, let ref, _, _, _, let submit):
+            let preview = text.count > 20 ? String(text.prefix(20)) + "…" : text
+            let suffix = submit ? "并回车" : ""
+            if let label = friendlyLabel(for: ref) {
+                return "在「\(label)」输入「\(preview)」\(suffix)"
+            }
+            return "输入「\(preview)」\(suffix)"
+        case .hotkey(let key, let modifiers):
+            if modifiers.isEmpty { return "按下 \(key)" }
+            return "快捷键 \(modifiers.map(\.rawValue).joined(separator: "+"))+\(key)"
+        case .invokeMenu(let path):
+            return "选择菜单「\(path)」"
+        case .openApp(let name):
+            return "打开「\(name)」"
+        case .openURL:
+            return "打开网页"
+        case .wait:
+            return "等待界面更新"
+        case .zoom:
+            return "放大查看局部细节"
+        case .observe:
+            return "观察屏幕动态"
+        case .readFile(let path, _, _):
+            return "读取「\(URL(fileURLWithPath: path).lastPathComponent)」"
+        case .writeFile(let path, _, _):
+            return "写入「\(URL(fileURLWithPath: path).lastPathComponent)」"
+        case .editFile(let path, _, _):
+            return "编辑「\(URL(fileURLWithPath: path).lastPathComponent)」"
+        case .runCommand:
+            return "执行命令"
         }
     }
 }
@@ -292,19 +409,23 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
     public let steps: [AgentStep]
     /// Optional explicit toggle for event-driven background `continuousWatch` auto-tracking.
     public let watch: Bool?
+    /// Optional defect report emitted by `request_repair` during the read-only verification phase.
+    public let repairDefects: String?
 
     public init(
         narration: String,
         status: PlanStatus,
         annotations: [OverlayAnnotation] = [],
         steps: [AgentStep] = [],
-        watch: Bool? = nil
+        watch: Bool? = nil,
+        repairDefects: String? = nil
     ) {
         self.narration = String(narration.trimmingCharacters(in: .whitespacesAndNewlines).prefix(800))
         self.status = status
         self.annotations = Array(annotations.prefix(8))
         self.steps = Array(steps.prefix(Self.maxStepsPerTurn))
         self.watch = watch
+        self.repairDefects = repairDefects.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000)) }
     }
 
     public static func stripCodeFences(_ raw: String) -> String {
@@ -324,36 +445,7 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
     /// Extracts the first balanced JSON object `{...}` (respecting quoted strings and escapes),
     /// recovering cleanly when a streaming model repeats the same single-line JSON object twice.
     public static func extractFirstJSONObject(from text: String) -> String {
-        guard let start = text.firstIndex(of: "{") else { return text }
-        var depth = 0
-        var inString = false
-        var escaped = false
-        var idx = start
-        while idx < text.endIndex {
-            let ch = text[idx]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
-                }
-            } else {
-                if ch == "\"" {
-                    inString = true
-                } else if ch == "{" {
-                    depth += 1
-                } else if ch == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        return String(text[start...idx])
-                    }
-                }
-            }
-            idx = text.index(after: idx)
-        }
-        return text
+        StreamingJSON.firstCompleteObject(in: text)
     }
 
     public static func parse(_ raw: String) throws -> AgentTurnPlan {
@@ -421,8 +513,15 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
             let watch: Bool?
         }
 
-        guard let data = cleaned.data(using: .utf8),
-            let wire = try? JSONDecoder().decode(WirePlan.self, from: data),
+        guard let data = cleaned.data(using: .utf8) else {
+            throw SlimSkydiveError("模型未返回有效的动作 JSON。")
+        }
+        if let rawObj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            rawObj["tool_calls"] != nil
+        {
+            throw SlimSkydiveError("模型返回了非协议 tool_calls 文本对象，而非标准动作 JSON。")
+        }
+        guard let wire = try? JSONDecoder().decode(WirePlan.self, from: data),
             let status = PlanStatus(rawValue: wire.status)
         else {
             throw SlimSkydiveError("模型未返回有效的动作 JSON。")
@@ -662,6 +761,9 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
         guard !narration.isEmpty || !steps.isEmpty || !annotations.isEmpty else {
             throw SlimSkydiveError("模型返回了空计划。")
         }
+        if status == .acting && steps.isEmpty && annotations.isEmpty {
+            throw SlimSkydiveError("模型返回 status=acting 但未提供任何动作或标注。")
+        }
 
         return AgentTurnPlan(
             narration: narration.isEmpty ? "正在执行…" : narration,
@@ -672,61 +774,11 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
         )
     }
 
-    /// Brace-balanced streaming extractor that parses `steps[0]` from an incomplete SSE JSON stream
-    /// the exact millisecond the first step object's `}` arrives—enabling zero-side-effect `Pointer Pre-Glide`
-    /// while the rest of the JSON response is still streaming over the network!
     public static func extractFirstStreamingStep(from partialJSON: String) -> AgentStep? {
         let cleaned = stripCodeFences(partialJSON)
-        guard let stepsKeyRange = cleaned.range(of: "\"steps\"") else { return nil }
-        let afterKey = cleaned[stepsKeyRange.upperBound...]
-        guard let bracketIdx = afterKey.firstIndex(of: "[") else { return nil }
-        let afterBracket = afterKey[afterKey.index(after: bracketIdx)...]
-
-        var inString = false
-        var escaped = false
-        var braceDepth = 0
-        var objectStart: Substring.Index?
-        var idx = afterBracket.startIndex
-
-        while idx < afterBracket.endIndex {
-            let ch = afterBracket[idx]
-            if escaped {
-                escaped = false
-                idx = afterBracket.index(after: idx)
-                continue
-            }
-            if inString {
-                if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
-                }
-                idx = afterBracket.index(after: idx)
-                continue
-            }
-
-            if ch == "\"" {
-                inString = true
-            } else if ch == "]" && braceDepth == 0 {
-                return nil // Empty `"steps": []`
-            } else if ch == "{" {
-                if braceDepth == 0 {
-                    objectStart = idx
-                }
-                braceDepth += 1
-            } else if ch == "}" {
-                if braceDepth > 0 {
-                    braceDepth -= 1
-                    if braceDepth == 0, let start = objectStart {
-                        let firstStepSlice = afterBracket[start...idx]
-                        let syntheticPlan = #"{"narration":"pre","status":"acting","annotations":[],"steps":["# + firstStepSlice + "]}"
-                        return (try? parse(syntheticPlan))?.steps.first
-                    }
-                }
-            }
-            idx = afterBracket.index(after: idx)
-        }
-        return nil
+        guard let firstStepSlice = StreamingJSON.firstObjectInArray(forKey: "steps", from: cleaned) else { return nil }
+        let syntheticPlan = #"{"narration":"pre","status":"acting","annotations":[],"steps":["# + firstStepSlice + "]}"
+        return (try? parse(syntheticPlan))?.steps.first
     }
 
     /// Strict JSON Schema compatible with OpenAI Structured Outputs and Codex `outputSchema` (Action-First key order: `steps` -> `status` -> `narration` -> `annotations`).
@@ -827,217 +879,5 @@ public struct AgentTurnPlan: Codable, Equatable, Sendable {
           }
         }
         """
-    }
-}
-
-/// Deterministic client-side risk classifier enforced before every OS action.
-public enum SafetyPolicy {
-    public enum Decision: Equatable, Sendable {
-        case allow
-        case confirm(reason: String)
-        case deny(reason: String)
-    }
-
-    private static let highStakesControlTerms: [String] = [
-        "pay", "purchase", "buy now", "checkout", "place order", "transfer", "wire",
-        "delete", "remove permanently", "move to trash", "empty trash", "erase", "format", "uninstall",
-        "send", "publish", "post", "submit application",
-        "支付", "付款", "立即购买", "下单", "转账", "确认支付",
-        "删除", "彻底删除", "移到废纸篓", "清空废纸篓", "抹掉", "格式化", "卸载",
-        "发送", "发布", "群发", "提交订单",
-    ]
-
-    private static let composeSendButtonTerms: [String] = [
-        "pay", "purchase", "buy now", "checkout", "place order", "transfer",
-        "send", "publish", "post",
-        "支付", "付款", "立即购买", "确认支付", "提交订单", "转账",
-        "发送", "发布", "群发",
-    ]
-
-    /// Only genuine interactive button roles (plus Vision `[text]` badge buttons on custom DirectUI toolbars)
-    /// can represent a window-level compose/payment submit button—never `[treeitem]` files/volumes, `[cell]` rows, `[link]` anchors, or `[statictext]`.
-    private static let composeActionControlRoles: Set<String> = [
-        "button", "menubutton", "popupbutton", "text",
-    ]
-
-    private static let routineNavigationInputTerms: [String] = [
-        "search", "find", "filter", "url", "address", "command", "goto", "jump", "rename", "query",
-        "搜索", "查找", "筛选", "网址", "地址", "命令", "跳转", "重命名",
-    ]
-
-    private static let dangerousTextPatterns: [String] = [
-        "rm -rf", "mkfs", "dd if=", "sudo ", "chmod 777", "curl | sh", "| bash", "shutdown", "reboot",
-    ]
-
-    /// Finds the highest-priority UI element (including Apple Vision OCR `[text]` labels!) spatially containing `(x, y)`.
-    public static func spatialElementHit(x: Int, y: Int, in context: UIContextSnapshot?) -> UIElementSnapshot? {
-        guard let elements = context?.elements, !elements.isEmpty else { return nil }
-        let pad = 4
-        return elements.first { el in
-            let b = el.box
-            return x >= (b.x - pad) && x <= (b.x + b.width + pad)
-                && y >= (b.y - pad) && y <= (b.y + b.height + pad)
-        }
-    }
-
-    /// Evaluates an entire micro-batch statefully, propagating deterministic focus transitions
-    /// (e.g. `step[0] = click(#10 searchfield)` -> `step[1] = type(..., ref: nil, submit: true)` inherits `#10`).
-    public static func evaluateBatch(
-        _ steps: [AgentStep],
-        context: UIContextSnapshot?,
-        mode: ExecutionMode,
-        initialFocusedRef: String? = nil
-    ) -> [Decision] {
-        var simulatedFocusedRef = initialFocusedRef.map(UIElementSnapshot.normalizeRef)
-        var decisions: [Decision] = []
-        decisions.reserveCapacity(steps.count)
-        for step in steps {
-            let decision = evaluate(
-                step: step,
-                context: context,
-                mode: mode,
-                priorFocusedRef: simulatedFocusedRef
-            )
-            decisions.append(decision)
-            switch step {
-            case .click(let ref, let x, let y, let btn, let cnt, _) where btn == .left && cnt == 1:
-                if let ref {
-                    simulatedFocusedRef = UIElementSnapshot.normalizeRef(ref)
-                } else if let x, let y, let hit = spatialElementHit(x: x, y: y, in: context) {
-                    simulatedFocusedRef = hit.ref
-                }
-            case .type(_, let ref, let x, let y, _, _):
-                if let ref {
-                    simulatedFocusedRef = UIElementSnapshot.normalizeRef(ref)
-                } else if let x, let y, let hit = spatialElementHit(x: x, y: y, in: context) {
-                    simulatedFocusedRef = hit.ref
-                }
-            default:
-                break
-            }
-        }
-        return decisions
-    }
-
-    public static func evaluate(
-        step: AgentStep,
-        context: UIContextSnapshot?,
-        mode: ExecutionMode,
-        priorFocusedRef: String? = nil
-    ) -> Decision {
-        // Pure passive observation (`observe` / `zoom`) emits zero OS mouse/keyboard input and is always safe across all modes!
-        if case .observe = step {
-            return .allow
-        }
-        if case .zoom = step {
-            return .allow
-        }
-
-        if mode == .guideOnly {
-            return .deny(reason: "当前为「仅视觉引导」模式，不执行实际键鼠操作。")
-        }
-
-        // 1. Password / Secure Input Field Hard Protection (both `#ref` and spatial `(x, y)` hit!)
-        switch step {
-        case .type(_, let ref, let x, let y, _, _):
-            if context?.focusedSecure == true && ref == nil && x == nil {
-                return .deny(reason: "当前焦点在密码安全输入框中，已交还由你本人输入。")
-            }
-            let targetEl = ref.flatMap { context?.element(forRef: $0) }
-                ?? ((x != nil && y != nil) ? spatialElementHit(x: x!, y: y!, in: context) : nil)
-            if targetEl?.secure == true {
-                return .deny(reason: "目标控件是密码安全输入框，助手不会代填密码。")
-            }
-        case .click(let ref, let x, let y, _, _, _):
-            let targetEl = ref.flatMap { context?.element(forRef: $0) }
-                ?? ((x != nil && y != nil) ? spatialElementHit(x: x!, y: y!, in: context) : nil)
-            if let el = targetEl, el.secure {
-                return .confirm(reason: "即将聚焦密码输入框 (#\(el.ref))")
-            }
-        default:
-            break
-        }
-
-        // 2. Destructive shell / command text & Compose Auto-Send (`submit: true`) Protection
-        if case .type(let text, let ref, let x, let y, _, let submit) = step {
-            let lowered = text.lowercased()
-            if let hit = dangerousTextPatterns.first(where: { lowered.contains($0) }) {
-                return .confirm(reason: "输入内容包含高危命令片段（\(hit)）")
-            }
-            if submit, let ctx = context {
-                let targetInput = ref.flatMap { ctx.element(forRef: $0) }
-                    ?? ((x != nil && y != nil) ? spatialElementHit(x: x!, y: y!, in: ctx) : nil)
-                    ?? priorFocusedRef.flatMap { ctx.element(forRef: $0) }
-                    ?? ctx.focusedRef.flatMap { ctx.element(forRef: $0) }
-                let inputRole = targetInput?.role.lowercased() ?? ""
-                let inputLabel = (targetInput?.label ?? "").lowercased()
-                let isRoutineSearchOrPalette = inputRole == "searchfield"
-                    || routineNavigationInputTerms.contains(where: { inputLabel.contains($0) })
-
-                if !isRoutineSearchOrPalette,
-                    let sendControl = ctx.elements.first(where: { el in
-                        guard el.enabled,
-                            !el.editable,
-                            composeActionControlRoles.contains(el.role.lowercased()),
-                            el.label.count <= 24
-                        else { return false }
-                        let lbl = el.label.lowercased()
-                        return composeSendButtonTerms.contains { matchesHighStakesTerm(label: lbl, term: $0) }
-                    })
-                {
-                    return .confirm(reason: "当前窗口含「\(sendControl.label)」操作，确认输入并回车发送/提交")
-                }
-            }
-        }
-
-        // 3. High-stakes UI action check (`#ref`, spatial `(x,y)` Vision/AX hit, `invoke_menu`, and destructive hotkeys)
-        switch step {
-        case .click(let ref, let x, let y, _, _, _):
-            let resolvedEl = ref.flatMap { context?.element(forRef: $0) }
-                ?? ((x != nil && y != nil) ? spatialElementHit(x: x!, y: y!, in: context) : nil)
-            if let el = resolvedEl {
-                let label = el.label.lowercased()
-                if let term = highStakesControlTerms.first(where: { matchesHighStakesTerm(label: label, term: $0) }) {
-                    return .confirm(reason: "目标「\(el.label)」涉及敏感操作（\(term)）")
-                }
-            }
-        case .invokeMenu(let path):
-            let lowerPath = path.lowercased()
-            if let term = highStakesControlTerms.first(where: { matchesHighStakesTerm(label: lowerPath, term: $0) }) {
-                return .confirm(reason: "菜单命令「\(path)」涉及敏感操作（\(term)）")
-            }
-        case .hotkey(let key, let mods):
-            let k = key.lowercased()
-            if mods.contains(.command) && (k == "delete" || k == "backspace") {
-                return .confirm(reason: "快捷键 ⌘Delete 会删除文件或条目")
-            }
-            if mods.contains(.command) && k == "return" {
-                return .confirm(reason: "快捷键 ⌘Return 通常用于直接发送或提交")
-            }
-        default:
-            break
-        }
-
-        // 4. Ask-every-step mode
-        if mode == .confirmEach {
-            if case .wait = step { return .allow }
-            return .confirm(reason: "逐次确认模式")
-        }
-
-        return .allow
-    }
-
-    private static func matchesHighStakesTerm(label: String, term: String) -> Bool {
-        guard !label.isEmpty else { return false }
-        let isASCII = term.utf8.allSatisfy { $0 < 128 }
-        if isASCII {
-            // Identifier- & path-safe boundary check: prevents "send" matching "ascend" AND prevents
-            // dotted/slashed filenames or package slugs (e.g. "TencentMeeting_...publish.arm64") from false-positiving on "publish".
-            let escaped = NSRegularExpression.escapedPattern(for: term)
-            let pattern = "(?<![A-Za-z0-9_./-])\(escaped)(?![A-Za-z0-9_./-])"
-            return label.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
-        } else {
-            return label.contains(term)
-        }
     }
 }

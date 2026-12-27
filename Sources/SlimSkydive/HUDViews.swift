@@ -185,7 +185,7 @@ struct HUDPanelView: View {
             }
 
             if session.isWorking {
-                Button("打断") {
+                Button(session.englishSpeech ? "Stop" : "打断") {
                     session.emergencyInterrupt()
                 }
                 .font(.caption2.weight(.semibold))
@@ -419,7 +419,7 @@ struct HUDPanelView: View {
                     Spacer()
 
                     if session.isWorking || session.pendingGuardrail != nil {
-                        Button("打断") {
+                        Button(session.englishSpeech ? "Stop" : "打断") {
                             session.emergencyInterrupt()
                         }
                         .foregroundStyle(warnAmber)
@@ -554,6 +554,18 @@ struct HUDPanelView: View {
                         Button("确认执行", action: session.approveGuardrail)
                             .buttonStyle(.borderedProminent)
                             .tint(warnAmber)
+                    }
+                    if let details = LocalWorkspaceTools.approvalDetails(guardrail.step) {
+                        ScrollView {
+                            Text(verbatim: details)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxHeight: 160)
+                        .padding(8)
+                        .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
                     }
                     if session.isVoiceListening {
                         Text("可直接开口说「确认」执行，或说「取消」/ 新指令改口。")

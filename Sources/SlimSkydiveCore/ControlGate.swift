@@ -179,7 +179,8 @@ public struct VoiceBoundary: Sendable {
         rms: Double,
         seconds: Double,
         stableFor: Double? = nil,
-        quietThreshold: Double = 0.68
+        quietThreshold: Double = 0.68,
+        neuralSpeechActive: Bool = false
     ) -> Edge? {
         guard seconds > 0, seconds.isFinite, rms.isFinite else { return nil }
         if !speaking {
@@ -225,9 +226,16 @@ public struct VoiceBoundary: Sendable {
         let effectiveQuietLimit = max(0.28, min(1.2, quietThreshold))
         if quiet >= effectiveQuietLimit {
             reason = .quiet
-        } else if let stableFor, stableFor >= (stationary ? 0.95 : 1.55) {
+        } else if !neuralSpeechActive,
+            let stableFor,
+            stableFor >= (stationary ? 0.95 : 1.55),
+            (quiet >= 0.12 || upper < max(0.025, floor * 2.5))
+        {
+            // Never cut off active high-SNR speech just because an ASR backend batches partials.
             reason = .stable
-        } else if stableFor == nil && duration >= 2.8 && stationary {
+        } else if !neuralSpeechActive && stableFor == nil && duration >= 2.8 && stationary && upper < max(0.025, floor * 2.5) {
+            // Only abort low-level steady hum near the ambient noise floor—never chop continuous
+            // high-SNR human speech whose syllable RMS stays within 1.45× interquartile range.
             reason = .background
         } else {
             return nil
@@ -297,6 +305,11 @@ public struct VoiceBoundary: Sendable {
             if (neuralSpeechEnded && (volatileConverged || decoderFinalized || tokenStabilized))
                 || (hasTerminalPunct && (volatileConverged || decoderFinalized || tokenStabilized))
             {
+                // Keep short single-shot commands crisp (`0.42s`) while giving longer multi-sentence dictation
+                // breathing room (`0.65s`) across clause-ending punctuation.
+                if hasTerminalPunct && activeSpeechSeconds > 4.0 {
+                    return 0.65
+                }
                 return 0.42
             }
             // Neither neural VAD offset nor decoder finality / sentence punctuation has settled (mid-utterance thinking/breath pause,

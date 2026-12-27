@@ -54,6 +54,7 @@ final class SessionController: ObservableObject {
     @Published var customBaseURL = ""
     @Published var reasoningEffort: ReasoningEffort = .none
     @Published var executionMode: ExecutionMode = .copilot
+    @Published var autoApproveConfirmations = true
     @Published var englishSpeech = false
     @Published var voiceProcessingAEC = false
     @Published var speculativeFullDuplex = false
@@ -121,6 +122,7 @@ final class SessionController: ObservableObject {
     private var audioWatchdogTask: Task<Void, Never>?
     private var turnTask: Task<Void, Never>?
     private var waitFallbackTask: Task<Void, Never>?
+    private var readingReplyAutoDismissTask: Task<Void, Never>?
     private var appActivationObserver: Any?
 
     private var sessionToken = UUID()
@@ -147,7 +149,19 @@ final class SessionController: ObservableObject {
     private var currentTurnHistoryUserText: String = ""
     private var currentTurnHistoryThumbnail: Data?
     private var currentTurnAssistantRawJSON: String = ""
+    private var currentTurnActionToolCalls: [ToolRegistry.RawToolCall] = []
+    private var currentTurnToolInteractions: [ToolInteractionHistoryItem] = []
     private var currentTurnHasSemanticDiff: Bool = false
+    private var pendingWorkspaceReceipts: [String] = []
+    private var currentTurnWasAppendOnlyNative: Bool = false
+    private var lastHistoryGoalText: String = ""
+    private var stagnationTracker = RuntimeStagnationTracker()
+    private var reviewCoordinator = StagedReviewCoordinator()
+    private var loopGuardRecoveriesUsed: Int = 0
+    private var totalLoopRecoveriesUsed: Int = 0
+    private var elevatedEffortTurnsRemaining: Int = 0
+    private let guiOnlyMode = CommandLine.arguments.contains("--gui-only")
+    private var lastTurnRepairDefects: String?
     private var continuousWatchTask: Task<Void, Never>?
     private var continuousWatchHandledUpToMs: Int = 0
     private var isAutomatedWatchTask: Bool = false
@@ -223,6 +237,7 @@ final class SessionController: ObservableObject {
         self.provider = initialProvider
         self.reasoningEffort = ReasoningEffort(rawValue: defaults.string(forKey: "reasoningEffort") ?? "") ?? initialProvider.defaultEffort
         self.executionMode = ExecutionMode(rawValue: defaults.string(forKey: "executionMode") ?? "") ?? .copilot
+        self.autoApproveConfirmations = (defaults.object(forKey: "autoApproveConfirmations") as? Bool) ?? true
         self.englishSpeech = defaults.bool(forKey: "englishSpeech")
         self.voiceProcessingAEC = defaults.bool(forKey: "voiceProcessingAEC")
         self.speculativeFullDuplex = (defaults.object(forKey: "fullDuplexExperimental") as? Bool) ?? false
@@ -501,7 +516,7 @@ final class SessionController: ObservableObject {
         syncPhaseToPublishedUI()
         heardTranscript = ""
         lastActionReceipt = ""
-        readingReply = nil
+        dismissReadingReply()
         lastActuatedPoint = nil
         resetActiveTaskMemory()
         causalEpisodeFloorMs = 0
@@ -843,19 +858,44 @@ final class SessionController: ObservableObject {
         let useAEC = voiceProcessingAEC
         let vocabBus = worldStateCache.sceneVocabulary
 
+        let replayAudioPath: String? = {
+            let args = CommandLine.arguments
+            guard let i = args.firstIndex(of: "--replay-audio"), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }()
+
         voiceTask = Task { [weak self] in
             do {
-                try await VoiceStream.runMicrophone(
-                    english: useEnglish,
-                    fullDuplex: useFullDuplex,
-                    voiceProcessingAEC: useAEC,
-                    gate: localGate,
-                    sceneVocabulary: vocabBus
-                ) { [weak self] event in
+                let sink: VoiceEventSink = { [weak self] event in
                     guard let self, self.isSessionActive, self.sessionToken == token, self.voiceToken == vToken else {
                         return
                     }
                     self.handleVoiceEvent(event)
+                }
+                if let replayAudioPath {
+                    try await VoiceStream.runAudioFile(
+                        path: replayAudioPath,
+                        delayBeforeSpeechSeconds: 2.2,
+                        tailSilenceSeconds: 180.0,
+                        english: useEnglish,
+                        fullDuplex: useFullDuplex,
+                        gate: localGate,
+                        sceneVocabulary: vocabBus,
+                        onSpeechStart: {
+                            let ts = String(format: "%.6f", Date().timeIntervalSince1970)
+                            try? ts.write(toFile: "/tmp/slimskydive_replay_onset.txt", atomically: true, encoding: .utf8)
+                        },
+                        emit: sink
+                    )
+                } else {
+                    try await VoiceStream.runMicrophone(
+                        english: useEnglish,
+                        fullDuplex: useFullDuplex,
+                        voiceProcessingAEC: useAEC,
+                        gate: localGate,
+                        sceneVocabulary: vocabBus,
+                        emit: sink
+                    )
                 }
             } catch is CancellationError {
                 // Normal teardown
@@ -931,6 +971,7 @@ final class SessionController: ObservableObject {
         case .speechFreezeStarted(let id):
             activeUtteranceID = id
             utteranceArbitrationMode = .undecided
+            dismissReadingReply()
             duplexCoordinator.resetOnSpeechOnset()
             if !speculativeFullDuplex && hasInterruptibleWork {
                 if statusBeforeFreeze == nil {
@@ -978,6 +1019,7 @@ final class SessionController: ObservableObject {
                         cancelActiveTurnAndActions(
                             recordInTimeline: true,
                             clearQueue: true,
+                            preserveForSpokenContinuation: true,
                             reason: "检测到用户发声打断当前操作"
                         )
                         debugTrace.liveVoiceState = "语音打断 (等待整句说完)"
@@ -990,7 +1032,7 @@ final class SessionController: ObservableObject {
                     debugTrace.liveVoiceState = "正在说话 (后台热缓存就绪)"
                     triggerBackgroundWorldRefresh(debounceMs: 0)
                     heardTranscript = ""
-                    statusMessage = "正在听你说…"
+                    statusMessage = englishSpeech ? "Listening…" : "正在听你说…"
                 }
             } else {
                 gate.setFrozen(false)
@@ -999,13 +1041,13 @@ final class SessionController: ObservableObject {
                     debugTrace.liveVoiceState = "阶段2: 正在说话 (后台热缓存就绪)"
                     triggerBackgroundWorldRefresh(debounceMs: 0)
                     heardTranscript = ""
-                    statusMessage = "正在听你说…"
+                    statusMessage = englishSpeech ? "Listening…" : "正在听你说…"
                 } else if stateMachine.phase.isAwaitingVisualChange {
                     cancelActiveTurnAndActions(recordInTimeline: false, clearQueue: false, reason: "用户开口更新等待态")
                     utteranceArbitrationMode = .preempting
                     triggerBackgroundWorldRefresh(debounceMs: 0)
                     heardTranscript = ""
-                    statusMessage = "正在听你说…"
+                    statusMessage = englishSpeech ? "Listening…" : "正在听你说…"
                 }
             }
 
@@ -1034,6 +1076,7 @@ final class SessionController: ObservableObject {
                         cancelActiveTurnAndActions(
                             recordInTimeline: true,
                             clearQueue: true,
+                            preserveForSpokenContinuation: true,
                             reason: "用户开口打断当前操作：\"\(partial.prefix(24))\""
                         )
                         debugTrace.liveVoiceState = "语音打断 (等待整句说完)"
@@ -1055,11 +1098,12 @@ final class SessionController: ObservableObject {
                         cancelActiveTurnAndActions(
                             recordInTimeline: true,
                             clearQueue: true,
+                            preserveForSpokenContinuation: true,
                             reason: "用户开口抢占在途轮次：\"\(partial.prefix(24))\""
                         )
                         debugTrace.liveVoiceState = "全双工抢占 (Barge-In)"
                         triggerBackgroundWorldRefresh(debounceMs: 0)
-                        statusMessage = "已暂停当前步，正在听你说…"
+                        statusMessage = englishSpeech ? "Paused current step, listening…" : "已暂停当前步，正在听你说…"
                     }
                 }
                 return
@@ -1165,6 +1209,7 @@ final class SessionController: ObservableObject {
                 cancelActiveTurnAndActions(
                     recordInTimeline: true,
                     clearQueue: true,
+                    preserveForSpokenContinuation: true,
                     reason: "用户新语音指令抢占：\"\(text.prefix(24))\""
                 )
 
@@ -1319,14 +1364,21 @@ final class SessionController: ObservableObject {
         recordInTimeline: Bool,
         clearQueue: Bool,
         closeThread: Bool = false,
+        preserveForSpokenContinuation: Bool = false,
         reason: String
     ) {
         let hadPendingGuardrail = (pendingGuardrail != nil)
-        let wasActive = stateMachine.abortActiveTurn(clearQueue: clearQueue, closeThread: closeThread) || hadPendingGuardrail
+        let wasActive = stateMachine.abortActiveTurn(
+            clearQueue: clearQueue,
+            closeThread: closeThread,
+            preserveForSpokenContinuation: preserveForSpokenContinuation
+        ) || hadPendingGuardrail
         syncPhaseToPublishedUI()
         gate.interrupt()
         activeStreamedStepCanceller.take()?()
         setActuationPassthrough(false)
+        let localActuator = actuator
+        Task { await localActuator.endTaskASCIIGuard() }
         turnTask?.cancel()
         turnTask = nil
         waitFallbackTask?.cancel()
@@ -1334,6 +1386,7 @@ final class SessionController: ObservableObject {
         pendingGuardrail = nil
         pendingTemporalOutcome = nil
         pendingZoomOutcome = nil
+        pendingWorkspaceReceipts.removeAll()
         awaitingPostActionLumaFlag.replace(false)
         postActionWakeBaselineSignature = nil
         if let waiter = postActionWakeContinuation {
@@ -1364,6 +1417,7 @@ final class SessionController: ObservableObject {
         committedPrefix: CommittedCoSpeechPrefix? = nil,
         alreadyRecordedTimelineUser: Bool = false
     ) {
+        dismissReadingReply()
         if !isSpoken {
             duplexCoordinator.cancelSpeculativePreflight()
         }
@@ -1390,6 +1444,7 @@ final class SessionController: ObservableObject {
         pendingGuardrail = nil
         pendingTemporalOutcome = nil
         pendingZoomOutcome = nil
+        pendingWorkspaceReceipts.removeAll()
         awaitingPostActionLumaFlag.replace(false)
         postActionWakeBaselineSignature = nil
         if let waiter = postActionWakeContinuation {
@@ -1416,6 +1471,7 @@ final class SessionController: ObservableObject {
         if !committed.continuedClarification {
             goalInitialFullScreen = nil
             pendingTemporalOutcome = nil
+            pendingWorkspaceReceipts.removeAll()
             resetActiveTaskMemory()
             isAutomatedWatchTask = false
             causalEpisodeFloorMs = 0
@@ -1548,7 +1604,9 @@ final class SessionController: ObservableObject {
         }
         syncPhaseToPublishedUI()
         canopy.setBannerState(useScreen ? .acting : .hidden)
-        statusMessage = adoptedSpeculative != nil ? "命中投机预推理，即将执行…" : "正在观察主屏并思考下一步…"
+        statusMessage = adoptedSpeculative != nil
+            ? (englishSpeech ? "Speculative preflight ready, executing…" : "命中投机预推理，即将执行…")
+            : (englishSpeech ? "Observing screen & thinking…" : "正在观察主屏并思考下一步…")
 
         let speechTimings = pendingSpeechTimings
         pendingSpeechTimings = nil
@@ -1826,56 +1884,129 @@ final class SessionController: ObservableObject {
                         stateMachine.ledger.consecutiveNoEffectRepeats = 0
                         stateMachine.ledger.forbiddenDeadActions.removeAll()
                         stateMachine.ledger.forbiddenDeadSignatures.removeAll()
+                        loopGuardRecoveriesUsed = 0
+                        timeline.removeSystemHints(containing: "produced NO visual change")
                     }
                 }
             } else {
                 currentTurnHasSemanticDiff = false
             }
 
-            let sysInstruction = PromptBuilder.systemInstruction(mode: executionMode)
-            let promptText = try PromptBuilder.buildTurnPrompt(
-                timeline: timeline,
-                activeGoal: stateMachine.ledger.primaryGoal,
-                committedPrefix: activeCommittedPrefix,
-                forbiddenDeadActions: stateMachine.ledger.forbiddenDeadActions,
-                lastActionOutcome: causalOutcomeReport,
-                entityMatches: entityMatches,
-                zoomReport: consumedZoom?.report,
-                temporalObservationReport: enrichedTemporalReport,
-                uiContext: uiContext,
-                frameID: currentFrame?.id,
-                imageWidth: imageW,
-                imageHeight: imageH,
-                hasReferenceFrame: attachmentRefJPEG != nil,
-                incrementalOnly: stateful,
-                hasActiveHistoryTurns: !activeTaskHistory.isEmpty
+            let useNativeWorkspaceTools = (provider == .deepSeek || provider == .openAICompatible)
+            let enableWorkspaceExtensions = useNativeWorkspaceTools && !guiOnlyMode
+            let hostHome = FileManager.default.homeDirectoryForCurrentUser.path
+            let sysInstruction = PromptBuilder.systemInstruction(
+                mode: executionMode,
+                extensionRules: enableWorkspaceExtensions
+                    ? [
+                        "LOCAL WORKSPACE TOOLS: Use `read_file` for bounded line-numbered file inspection, `write_file` when creating new multi-line scripts/source files, `edit_file` for targeted in-place patches (avoid shell `sed` slicing loops or rewriting whole files), and `run_command` to execute local CLI tools (compilers, Python, headless renderers, etc.) and inspect real `exitCode`/`stdout`/`stderr`. Sensitive system/credential paths and catastrophic shell commands are blocked; `run_command` and `edit_file` ask user confirmation in copilot mode. Always pass explicit `status` (`completed` or `acting`) on every direct desktop action tool.",
+                        "HOST ENVIRONMENT: Current macOS user home directory is `\(hostHome)` (Desktop is `\(hostHome)/Desktop`). Always use `\(hostHome)` or `~` for user paths; never infer usernames from browser profiles or window titles.",
+                        "COMPLETION INTEGRITY: NEVER mark `status='completed'` when clicking `Cancel` or dismissing an unfinished dialog. For tasks that ask to create, build, or run a script/scene/program, `write_file` alone is NOT done—execute it via `run_command` (prefer headless CLI execution and opening the generated output/project over fragile file-picker dialogs), inspect real `exitCode`/`stderr` and the visible rendered/output result, fix any errors, and call `finish` only once the complete user goal is verified."
+                    ]
+                    : (guiOnlyMode
+                        ? [
+                            "DIRECT GUI WORKFLOW: Operate directly through the active application's GUI (menus, panels, inspectors, viewport, dialogs, and standard keyboard shortcuts). Do NOT waste turns searching for embedded scripting consoles or writing code unless the user explicitly asks for a script."
+                        ]
+                        : [])
             )
+            let isAppendOnlyContinuation = useNativeWorkspaceTools && !activeTaskHistory.isEmpty
+            currentTurnWasAppendOnlyNative = useNativeWorkspaceTools
+            let goalChanged = stateMachine.ledger.primaryGoal != lastHistoryGoalText
+            let verdictNote: String? = (useNativeWorkspaceTools && reviewCoordinator.currentToolSurface == .verdictOnly)
+                ? "Inspection budget complete. Now decide strictly between `finish(summary)` (if all checks & visual quality pass) or `request_repair(defects)` (listing concrete issues to fix)."
+                : nil
+            let explorationNote: String? = (stagnationTracker.consecutiveCommandsWithoutFileEdit >= 4)
+                ? "Several consecutive shell commands completed without modifying any file. Consolidate remaining checks into one command and proceed to implementation."
+                : nil
+            let promptText: String
+            if useNativeWorkspaceTools && reviewCoordinator.phase == .verifying && activeTaskHistory.isEmpty {
+                promptText = StagedReviewCoordinator.verificationPrompt(
+                    goal: stateMachine.ledger.primaryGoal,
+                    priorDefects: reviewCoordinator.lastReviewFeedback,
+                    hasVisualAttachment: modelFrameJPEG != nil
+                )
+            } else if useNativeWorkspaceTools && reviewCoordinator.phase == .repairing && activeTaskHistory.isEmpty,
+                let defects = reviewCoordinator.lastReviewFeedback
+            {
+                promptText = StagedReviewCoordinator.repairPrompt(
+                    goal: stateMachine.ledger.primaryGoal,
+                    defects: defects,
+                    cycle: reviewCoordinator.repairCyclesUsed,
+                    maxCycles: reviewCoordinator.maxRepairCycles,
+                    hasVisualAttachment: modelFrameJPEG != nil
+                )
+            } else if isAppendOnlyContinuation {
+                let prevHadToolOutputs = activeTaskHistory.last?.toolInteractions.isEmpty == false
+                promptText = PromptBuilder.buildDeltaTurnPrompt(
+                    turnNumber: activeTaskHistory.count + 1,
+                    maxTurns: maxTurnsPerInstruction,
+                    goalUpdate: goalChanged ? stateMachine.ledger.primaryGoal : nil,
+                    forbiddenDeadActions: stateMachine.ledger.forbiddenDeadActions,
+                    progressNote: verdictNote ?? explorationNote,
+                    visualOutcomeNote: prevHadToolOutputs ? nil : causalOutcomeReport,
+                    entityMatches: entityMatches,
+                    zoomReport: consumedZoom?.report,
+                    temporalObservationReport: enrichedTemporalReport,
+                    uiContext: uiContext,
+                    frameID: currentFrame?.id
+                )
+            } else {
+                promptText = try PromptBuilder.buildTurnPrompt(
+                    timeline: timeline,
+                    activeGoal: stateMachine.ledger.primaryGoal,
+                    committedPrefix: activeCommittedPrefix,
+                    forbiddenDeadActions: stateMachine.ledger.forbiddenDeadActions,
+                    lastActionOutcome: causalOutcomeReport,
+                    entityMatches: entityMatches,
+                    zoomReport: consumedZoom?.report,
+                    temporalObservationReport: enrichedTemporalReport,
+                    uiContext: uiContext,
+                    frameID: currentFrame?.id,
+                    imageWidth: imageW,
+                    imageHeight: imageH,
+                    hasReferenceFrame: attachmentRefJPEG != nil,
+                    incrementalOnly: stateful,
+                    hasActiveHistoryTurns: !activeTaskHistory.isEmpty
+                )
+            }
             let promptBuildMs = DebugTraceStore.ms(tPrompt0.duration(to: .now))
 
-            // Option A visual anchor for this turn once committed to `activeTaskHistory`:
-            // keep a compact `672×378` thumbnail of this screen (older turns are stripped automatically on append).
+            // In native tool mode, preserve the EXACT immutable `user` prompt (with compact thumbnail)
+            // so DeepSeek/OpenAI KV prefix caching hits across consecutive turns without rewriting history.
             let compactThumb = currentFrame.flatMap {
                 SoMAnnotator.renderCompactThumbnailJPEG(cgImage: $0.cgImage)
             }
-            var historyUserParts: [String] = []
-            if let outcome = causalOutcomeReport { historyUserParts.append("结果: \(outcome)") }
-            if let z = consumedZoom {
-                historyUserParts.append("已放大ROI: (\(z.roi.x),\(z.roi.y) \(z.roi.width)×\(z.roi.height))")
+            if useNativeWorkspaceTools {
+                currentTurnHistoryUserText = promptText
+                currentTurnHistoryThumbnail = compactThumb
+            } else {
+                var historyUserParts: [String] = []
+                if let outcome = causalOutcomeReport { historyUserParts.append("结果: \(outcome)") }
+                if let z = consumedZoom {
+                    historyUserParts.append("已放大ROI: (\(z.roi.x),\(z.roi.y) \(z.roi.width)×\(z.roi.height))")
+                }
+                if let obs = consumedTemporal {
+                    historyUserParts.append(obs.receipt)
+                }
+                let compactGoal = String(stateMachine.ledger.primaryGoal.prefix(96)).replacingOccurrences(of: "\n", with: " ")
+                historyUserParts.append("目标: \(compactGoal)")
+                if let win = uiContext?.windowTitle, !win.isEmpty {
+                    historyUserParts.append("窗口: \"\(String(win.prefix(48)))\"")
+                }
+                currentTurnHistoryUserText = historyUserParts.joined(separator: " | ")
+                currentTurnHistoryThumbnail = compactThumb
             }
-            if let obs = consumedTemporal {
-                historyUserParts.append(obs.receipt)
-            }
-            historyUserParts.append("目标: \(stateMachine.ledger.primaryGoal)")
-            if let win = uiContext?.windowTitle, !win.isEmpty {
-                historyUserParts.append("窗口: \"\(String(win.prefix(48)))\"")
-            }
-            currentTurnHistoryUserText = historyUserParts.joined(separator: " | ")
-            currentTurnHistoryThumbnail = compactThumb
+            lastHistoryGoalText = stateMachine.ledger.primaryGoal
 
-            let isFastStructuredContinuation = (consumedTemporal != nil)
-                || (currentTurnHasSemanticDiff
-                    && stateMachine.ledger.consecutiveNoEffectRepeats == 0
-                    && stateMachine.ledger.consecutiveStepFailures == 0)
+            let useElevatedEffort = elevatedEffortTurnsRemaining > 0
+            if elevatedEffortTurnsRemaining > 0 {
+                elevatedEffortTurnsRemaining -= 1
+            }
+            let isFastStructuredContinuation = !useElevatedEffort
+                && consumedZoom == nil
+                && stateMachine.ledger.consecutiveNoEffectRepeats == 0
+                && stateMachine.ledger.consecutiveStepFailures == 0
+                && (useNativeWorkspaceTools || consumedTemporal != nil || currentTurnHasSemanticDiff)
             let effectiveEffort = PlannerRequest.effectiveEffortForTurn(
                 configured: reasoningEffort,
                 historyTurnCount: activeTaskHistory.count,
@@ -1884,6 +2015,9 @@ final class SessionController: ObservableObject {
             debugTrace.updateTurn(traceID) { trace in
                 trace.effort = effectiveEffort.rawValue
             }
+            let turnToolSurface: ToolSurface = useNativeWorkspaceTools
+                ? (guiOnlyMode ? .guiOnly : reviewCoordinator.currentToolSurface)
+                : .full
             let query = PlannerRequest(
                 provider: provider,
                 model: modelName,
@@ -1895,7 +2029,8 @@ final class SessionController: ObservableObject {
                 referenceFrameJPEG: attachmentRefJPEG,
                 currentFrameJPEG: modelFrameJPEG,
                 currentFrameDataURL: modelFrameDataURL,
-                isIncrementalTurn: stateful
+                isIncrementalTurn: stateful,
+                toolSurface: turnToolSurface
             )
 
             let curInfo: String
@@ -1921,8 +2056,20 @@ final class SessionController: ObservableObject {
                 )
             }
 
+            let capturedHistoryCount = activeTaskHistory.count
+            let capturedHistoryThumb = activeTaskHistory.last?.imageJPEG != nil
+            let capturedOutcomeSnapshot = causalOutcomeReport
+            let capturedDeadSnapshot = stateMachine.ledger.forbiddenDeadActions
             debugTrace.updateTurn(traceID) { trace in
                 trace.isIncremental = stateful
+                trace.historyTurnCount = capturedHistoryCount
+                trace.historyHasThumbnail = capturedHistoryThumb
+                trace.lastActionOutcomeSnapshot = capturedOutcomeSnapshot
+                trace.forbiddenDeadSnapshot = capturedDeadSnapshot
+                trace.protocolMode = useNativeWorkspaceTools ? "Native Tools" : "JSON"
+                trace.toolSchemaCount = useNativeWorkspaceTools
+                    ? ToolRegistry.openAIToolsJSONObjects(toolSurface: turnToolSurface).count
+                    : 0
                 trace.frameCaptureEncodeMs = frameCaptureMs
                 trace.axSnapshotMs = axScanMs
                 trace.axElementCount = somCount
@@ -1971,12 +2118,14 @@ final class SessionController: ObservableObject {
             let desiredFS = goalInitialFullScreen.map { !$0 }
             let smSnapshot = stateMachine
             let forbiddenSnapshot = stateMachine.ledger.forbiddenDeadActions
+            let forbiddenSigSnapshot = stateMachine.ledger.forbiddenDeadSignatures
+            let allowsSSEPipeline = !useNativeWorkspaceTools
             let streamWatermarkSource = currentFrame ?? latestFrame
             let streamWatermark = streamWatermarkSource.map { FrameWatermark(frameID: $0.id, signature: $0.signature) }
 
-            let rawReply: String
+            let plannedTurn: PlannedTurnResult
             do {
-                rawReply = try await planner.complete(query) { [weak self] partialJSON in
+                plannedTurn = try await planner.planTurn(query, onPartialText: { [weak self] partialJSON in
                     let now = ContinuousClock.now
                     var recordedFirst: Double?
                     if firstTokenInstant.load() == nil {
@@ -1988,21 +2137,30 @@ final class SessionController: ObservableObject {
                     let preview = Self.extractStreamingNarrationPreview(from: partialJSON)
 
                     var newlyPipelinedStep: AgentStep?
-                    if curMode == .copilot,
+                    if allowsSSEPipeline,
+                        curMode == .copilot,
                         !isUnverifiedTemporalTurn,
                         !isAutoWatchGuardTurn,
                         firstStepPipelined.load() != true,
                         localGate.isValid(ticket),
                         let firstStep = AgentTurnPlan.extractFirstStreamingStep(from: partialJSON),
                         !Self.isPassiveInspectionStep(firstStep),
+                        !firstStep.isWorkspaceTool,
                         SafetyPolicy.evaluate(step: firstStep, context: snapContext, mode: .copilot) == .allow
                     {
-                        let firstSig = [firstStep.semanticLoopSignature(in: snapContext)]
+                        let firstSig = firstStep.semanticLoopSignature(in: snapContext)
+                        let isNavOnly = Self.isRepeatableNavigationBatch([firstStep])
+                        let repeatedPrefix = !isNavOnly && (
+                            smSnapshot.ledger.recentExecutedBatches.suffix(5).filter { $0.first == firstStep }.count >= 2
+                                || smSnapshot.ledger.recentSemanticBatches.suffix(6).filter { $0.first == firstSig }.count >= 2
+                        )
                         let loopBlocked = forbiddenSnapshot.contains(firstStep.summary)
+                            || forbiddenSigSnapshot.contains(firstSig)
+                            || repeatedPrefix
                             || smSnapshot.evaluateLoopGuard(
                                 steps: [firstStep],
-                                semanticSignatures: firstSig,
-                                isRepeatableNavigationOnly: Self.isRepeatableNavigationBatch([firstStep])
+                                semanticSignatures: [firstSig],
+                                isRepeatableNavigationOnly: isNavOnly
                             ).shouldTrip
                         if !loopBlocked {
                             firstStepPipelined.replace(true)
@@ -2098,7 +2256,7 @@ final class SessionController: ObservableObject {
                             self.statusMessage = preview
                         }
                     }
-                }
+                }, canRetrySafely: { [gate] in !Task.isCancelled && gate.isValid(ticket) })
             } catch {
                 _ = streamedCancellerBox.take()
                 streamedStepTaskBox.load()?.cancel()
@@ -2112,12 +2270,19 @@ final class SessionController: ObservableObject {
 
             try ensureTurnAlive(ticket: ticket, generation: generation)
 
-            let tParse0 = ContinuousClock.now
-            let parsed = try AgentTurnPlan.parse(rawReply)
-            let parseMs = DebugTraceStore.ms(tParse0.duration(to: .now))
+            let rawReply = plannedTurn.rawReply
+            let parsed = plannedTurn.plan
+            let parseMs = 0.0
+            let toolCallTraces = plannedTurn.toolCalls.map {
+                ToolCallTrace(id: $0.id, name: $0.name, argumentsJSON: $0.argumentsJSON)
+            }
+            if plannedTurn.retry == .format {
+                debugTrace.logEvent("PARSE_RETRY", "触发重试 (\(plannedTurn.protocolMode)): \(plannedTurn.retryReason ?? "format")")
+            }
             Stage.record(.modelPlanParsed)
 
             let planSummaryLines = [
+                "protocol: \(plannedTurn.protocolMode)" + (plannedTurn.finishReason.map { " | finish=\($0)" } ?? ""),
                 "status: \(parsed.status.rawValue)",
                 "narration: \(parsed.narration)",
                 "annotations: \(parsed.annotations.count)",
@@ -2125,6 +2290,17 @@ final class SessionController: ObservableObject {
             ].joined(separator: "\n")
 
             debugTrace.updateTurn(traceID) { trace in
+                trace.protocolMode = plannedTurn.protocolMode
+                trace.toolSchemaCount = plannedTurn.toolSchemaCount
+                trace.finishReason = plannedTurn.finishReason
+                trace.usage = plannedTurn.usage
+                trace.toolCalls = toolCallTraces
+                trace.reasoningOutput = plannedTurn.reasoningContent
+                if plannedTurn.retry != nil {
+                    trace.retryCount += 1
+                    trace.retryReason = plannedTurn.retryReason
+                    trace.firstAttemptRawOutput = plannedTurn.firstAttemptRaw
+                }
                 trace.rawStreamingOutput = rawReply
                 trace.ttftMs = ttftVal
                 trace.streamGenerationMs = streamGenMs
@@ -2134,12 +2310,21 @@ final class SessionController: ObservableObject {
                 trace.outcome = .running(stage: parsed.steps.isEmpty ? "模型回复完成" : "执行动作队列…")
                 trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
             }
+            let usageNote = plannedTurn.usage.map { u in
+                let hit = u.cacheHitRatio.map { String(format: " hit=%.0f%%", $0 * 100) } ?? ""
+                return " | tokens=\(u.promptTokens)/\(u.completionTokens)\(hit)"
+            } ?? ""
             debugTrace.logEvent(
                 "MODEL_DONE",
-                String(format: "推理完成 (总计 %.1f ms = TTFT %.1f ms + 流 %.1f ms) -> %@ (%d 步)", modelTotalMs, ttftVal, streamGenMs, parsed.status.rawValue, parsed.steps.count)
+                String(format: "推理完成 [%@] (总计 %.1f ms = TTFT %.1f ms + 流 %.1f ms) -> %@ (%d 步)%@", plannedTurn.protocolMode, modelTotalMs, ttftVal, streamGenMs, parsed.status.rawValue, parsed.steps.count, usageNote)
             )
             plan = parsed
             currentTurnAssistantRawJSON = rawReply
+            currentTurnActionToolCalls = plannedTurn.toolCalls.filter {
+                !["finish", "ask_user", "annotate", "request_repair"].contains($0.name)
+            }
+            lastTurnRepairDefects = parsed.repairDefects
+            currentTurnToolInteractions.removeAll()
 
             if let stepTask = streamedStepTaskBox.load() {
                 defer { _ = streamedCancellerBox.take() }
@@ -2188,13 +2373,22 @@ final class SessionController: ObservableObject {
                     y: guardState.roi.y,
                     width: guardState.roi.width,
                     height: guardState.roi.height,
-                    text: guardState.isHighConfidenceWinner ? "拦截非★目标误点" : "未锁定起始目标 · 已拦截盲猜"
+                    text: guardState.isHighConfidenceWinner
+                        ? (englishSpeech ? "Blocked off-target click" : "拦截非★目标误点")
+                        : (englishSpeech ? "Low-confidence track · Blocked guess" : "低置信追踪 · 已拦截盲猜")
                 )
                 canopy.showAnnotations([warnBox], geometry: geometry, amberHighlight: true, autoClearSeconds: 10.0)
             }
-            let blockMsg = guardState.isHighConfidenceWinner
-                ? "检测到自动盯屏轮次试图点击非 ★ 锁定目标，已安全拦截以避免误选。"
-                : "未能高置信捕获本轮起始位置，已拦截盲猜点击（避免误选扣分），请手动选择或开启下一轮。"
+            let blockMsg: String = {
+                if englishSpeech {
+                    return guardState.isHighConfidenceWinner
+                        ? "Blocked an automated click away from the locked target to avoid a wrong pick."
+                        : "Low-confidence tracking on this round (fast crossing or unclear reveal); paused instead of guessing blindly."
+                }
+                return guardState.isHighConfidenceWinner
+                    ? "检测到自动盯屏轮次试图点击非 ★ 锁定目标，已安全拦截以避免误选。"
+                    : "本轮追踪置信度偏低（高速交叉或起始露球不清晰），已拦截盲猜点击以避免误选扣分，请手动选择或继续下一轮。"
+            }()
             timeline.record("assistant", blockMsg, frameID: currentFrame?.id)
             debugTrace.logEvent(
                 "EPISTEMIC_GATE",
@@ -2208,7 +2402,7 @@ final class SessionController: ObservableObject {
             }
             debugTrace.persistSnapshotIfDebug()
             statusMessage = blockMsg
-            showReadingReply(label: "提醒", text: blockMsg, isWarning: true)
+            showReadingReply(label: englishSpeech ? "Notice" : "提醒", text: blockMsg, isWarning: true)
             finishTurnAndDrainOrIdle(terminalStatus: .needsUser, assistantNarration: blockMsg)
             return
         }
@@ -2227,10 +2421,23 @@ final class SessionController: ObservableObject {
             )
             : nil
 
-        statusMessage = plan.narration
-        if plan.status == .completed || plan.status == .needsUser || plan.narration.count > 18 {
-            let replyLabel = plan.status == .needsUser ? "需要你确认" : (plan.status == .acting ? "执行说明" : "助手")
-            showReadingReply(label: replyLabel, text: plan.narration, isWarning: plan.status == .needsUser)
+        let isAutoStepFallback = !plan.steps.isEmpty && plan.narration == plan.steps.first?.summary
+        let hudStatusText = isAutoStepFallback
+            ? (plan.steps.first?.humanDisplaySummary(in: uiContext) ?? plan.narration)
+            : plan.narration
+        statusMessage = hudStatusText
+        if plan.status == .completed || plan.status == .needsUser {
+            let replyLabel = plan.status == .needsUser
+                ? (englishSpeech ? "Needs Input" : "需要你确认")
+                : (englishSpeech ? "Assistant" : "助手")
+            showReadingReply(
+                label: replyLabel,
+                text: hudStatusText,
+                isWarning: plan.status == .needsUser,
+                autoDismissSeconds: plan.status == .needsUser ? 12.0 : 5.5
+            )
+        } else {
+            dismissReadingReply()
         }
         if let watchToggle = plan.watch {
             setContinuousWatch(watchToggle)
@@ -2270,29 +2477,68 @@ final class SessionController: ObservableObject {
         }
 
         // Deterministic Loop / Oscillation / Closed-Loop Duplicate Breaker via `TurnStateMachine`
+        // ALWAYS runs unconditionally (even if SSE streaming already pipelined `steps[0]`) so repeated batches never bypass熔断!
         let isRepeatableNavigationOnly = Self.isRepeatableNavigationBatch(plan.steps)
         let currentSemanticSig = plan.steps.map { $0.semanticLoopSignature(in: uiContext) }
-        if pipelinedFirstOutcome == nil {
-            let loopEval = stateMachine.evaluateLoopGuard(
-                steps: plan.steps,
-                semanticSignatures: currentSemanticSig,
-                isRepeatableNavigationOnly: isRepeatableNavigationOnly
-            )
-            if loopEval.shouldTrip {
-                let stopMsg = loopEval.isClosedLoopDuplicate
-                    ? "上一步操作未引起界面响应，已避免重复无效动作并等待你下一步指示。"
-                    : "检测到连续重复或往复震荡操作但未推进任务，已自动停下等待你补充说明。"
-                debugTrace.updateTurn(traceID) { trace in
-                    trace.outcome = .completed(status: "防震荡循环熔断暂停")
-                    trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
+        let loopEval = stateMachine.evaluateLoopGuard(
+            steps: plan.steps,
+            semanticSignatures: currentSemanticSig,
+            isRepeatableNavigationOnly: isRepeatableNavigationOnly
+        )
+        if loopEval.shouldTrip {
+            let blockedSummary = plan.steps.map(\.summary).joined(separator: " -> ")
+            if loopGuardRecoveriesUsed < 2 && totalLoopRecoveriesUsed < 8 && !plan.steps.isEmpty && !Task.isCancelled {
+                loopGuardRecoveriesUsed += 1
+                totalLoopRecoveriesUsed += 1
+                let recoveryMsg = "BLOCKED (loop guard \(loopGuardRecoveriesUsed)/2): \(blockedSummary) was NOT executed because it repeated a prior or ineffective step. Inspect the current screenshot and labels/tooltips carefully: if targeting a small/unlabelled icon or toolbar strip, call `zoom` on that region first to read exact global 0..1000 coordinates; otherwise pick a clearly different control, coordinate, or shortcut."
+                if !currentTurnActionToolCalls.isEmpty {
+                    currentTurnToolInteractions = currentTurnActionToolCalls.map { tc in
+                        ToolInteractionHistoryItem(
+                            id: tc.id,
+                            name: tc.name,
+                            argumentsJSON: tc.argumentsJSON,
+                            result: recoveryMsg
+                        )
+                    }
                 }
-                debugTrace.logEvent("LOOP_GUARD", "检测到重复/震荡或无效复核动作，自动熔断：\(plan.steps.map(\.summary).joined(separator: " -> "))")
-                debugTrace.persistSnapshotIfDebug()
-                statusMessage = stopMsg
-                showReadingReply(label: "已暂停", text: stopMsg, isWarning: true)
-                finishTurnAndDrainOrIdle(terminalStatus: nil)
+                timeline.record("system_hint", recoveryMsg, frameID: currentFrame?.id)
+                lastActionReceipt = recoveryMsg
+                pendingCausalDiff = PendingCausalDiff(
+                    uiContext: uiContext,
+                    signature: nil,
+                    receipts: [recoveryMsg],
+                    isReadOnly: true
+                )
+                elevatedEffortTurnsRemaining = max(elevatedEffortTurnsRemaining, 3)
+                debugTrace.logEvent("LOOP_RECOVER", "拦截重复动作并回传模型自纠 (\(loopGuardRecoveriesUsed)/2)：\(blockedSummary)")
+                await advanceAfterBatch(
+                    executedSteps: [],
+                    semanticSteps: [],
+                    status: .acting,
+                    narration: plan.narration,
+                    uiContext: uiContext,
+                    observationID: uiContext?.observationID,
+                    ticket: ticket,
+                    generation: generation,
+                    traceID: traceID,
+                    turnStartedClock: turnStartedClock
+                )
                 return
             }
+            let stopMsg = loopEval.isClosedLoopDuplicate
+                ? "上一步操作未引起界面响应，已避免重复无效动作并等待你下一步指示。"
+                : "检测到连续重复或往复震荡操作但未推进任务，已自动停下等待你补充说明。"
+            debugTrace.updateTurn(traceID) { trace in
+                trace.outcome = .completed(status: "防震荡循环熔断暂停")
+                trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
+            }
+            let pipeNote = pipelinedFirstOutcome != nil ? " [已拦截后续步]" : ""
+            debugTrace.logEvent("LOOP_GUARD", "检测到重复/震荡或无效复核动作，自动熔断\(pipeNote)：\(plan.steps.map(\.summary).joined(separator: " -> "))")
+            debugTrace.persistSnapshotIfDebug()
+            statusMessage = stopMsg
+            showReadingReply(label: "已暂停", text: stopMsg, isWarning: true)
+            finishTurnAndDrainOrIdle(terminalStatus: nil)
+            return
         }
 
         // Execute Micro-Batch Steps (skipping `steps[0]` if SSE Streaming Step Pipeline already executed it in parallel!)
@@ -2420,8 +2666,10 @@ final class SessionController: ObservableObject {
         turnStartedClock: ContinuousClock.Instant
     ) async throws -> Bool {
         guard !steps.isEmpty else { return true }
+        let baseToolCallIndex = currentTurnToolInteractions.count
         referenceFrame = nil
         currentBatchObservedDynamicMotion = false
+        pendingWorkspaceReceipts.removeAll()
         var previouslyClickedRefInBatch = priorClickedRef
         var previousStepTriggeredUI = priorTriggeredUI
         let initialTopology = priorTopology ?? ((steps.count > 1 && useScreen)
@@ -2449,6 +2697,7 @@ final class SessionController: ObservableObject {
             }
 
             var safetyLabel = "已确认放行"
+            var safetyReason: String?
             if !(bypassFirstStepConfirm && index == 0) {
                 var safety = SafetyPolicy.evaluate(
                     step: step,
@@ -2471,11 +2720,12 @@ final class SessionController: ObservableObject {
                     safetyLabel = "自动放行"
 
                 case .deny(let reason):
+                    safetyReason = reason
                     timeline.record("blocked", "\(step.summary) blocked: \(reason)", frameID: latestFrame?.id)
                     if let tid = traceID {
                         debugTrace.updateTurn(tid) { trace in
                             trace.stepTraces.append(
-                                StepTrace(index: trace.stepTraces.count + 1, summary: step.summary, safetyDecision: "拒绝", durationMs: 0, result: reason)
+                                StepTrace(index: trace.stepTraces.count + 1, summary: step.summary, safetyDecision: "拒绝", safetyReason: reason, durationMs: 0, result: reason, isWorkspaceTool: step.isWorkspaceTool)
                             )
                             trace.outcome = .completed(status: "安全策略拒绝")
                             trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
@@ -2488,6 +2738,13 @@ final class SessionController: ObservableObject {
                     return false
 
                 case .confirm(let reason):
+                    if autoApproveConfirmations && executionMode == .copilot {
+                        safetyLabel = "自动放行（默认免确认）"
+                        safetyReason = reason
+                        debugTrace.logEvent("AUTO_APPROVE", "默认免确认直接执行：\(step.summary) (\(reason))")
+                        break
+                    }
+                    safetyReason = reason
                     Stage.record(.guardrailTriggered)
                     let highlight = Self.annotationForStep(step, context: uiContext)
                     if let highlight, useScreen {
@@ -2556,7 +2813,9 @@ final class SessionController: ObservableObject {
                 stateMachine.ledger.consecutiveStepFailures = 0
                 effectiveStatusOut = .acting
             } else if case .observe(let roi, let anchors, let minObserveMs, let settleMs, let maxWaitMs) = step {
-                statusMessage = "正在持续盯屏观测动态变化（随时可语音打断）…"
+                statusMessage = englishSpeech
+                    ? "Tracking live motion at 30fps (speak anytime to stop)…"
+                    : "正在持续盯屏观测动态变化（随时可语音打断）…"
                 let floorMs = causalEpisodeFloorMs > 0 ? causalEpisodeFloorMs : nil
                 debugTrace.logEvent(
                     "TEMPORAL_OBS",
@@ -2601,8 +2860,80 @@ final class SessionController: ObservableObject {
                 stateMachine.ledger.consecutiveStepFailures = 0
                 // Always wake the immediate post-observation reasoning turn to inspect the 3×3 filmstrip + 30fps tracks!
                 effectiveStatusOut = .acting
+            } else if case .readFile(let path, let startLine, let endLine) = step {
+                statusMessage = "正在读取文件 · \(URL(fileURLWithPath: path).lastPathComponent)"
+                do {
+                    receiptText = try LocalWorkspaceTools.readFile(path: path, startLine: startLine, endLine: endLine)
+                    stateMachine.ledger.consecutiveStepFailures = 0
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    stateMachine.ledger.consecutiveStepFailures += 1
+                    if stateMachine.ledger.consecutiveStepFailures >= 3 { throw error }
+                    let errMsg = (error as? SlimSkydiveError)?.message ?? error.localizedDescription
+                    receiptText = "ERROR: \(errMsg)"
+                }
+                pendingWorkspaceReceipts.append(receiptText)
+                previouslyClickedRefInBatch = nil
+                previousStepTriggeredUI = false
+                effectiveStatusOut = .acting
+            } else if case .writeFile(let path, let content, let overwrite) = step {
+                statusMessage = "正在写入文件 · \(URL(fileURLWithPath: path).lastPathComponent)"
+                do {
+                    receiptText = try LocalWorkspaceTools.writeFile(path: path, content: content, overwrite: overwrite)
+                    stagnationTracker.recordFileMutation()
+                    stateMachine.ledger.consecutiveStepFailures = 0
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    stateMachine.ledger.consecutiveStepFailures += 1
+                    if stateMachine.ledger.consecutiveStepFailures >= 3 { throw error }
+                    let errMsg = (error as? SlimSkydiveError)?.message ?? error.localizedDescription
+                    receiptText = "ERROR: \(errMsg)"
+                }
+                pendingWorkspaceReceipts.append(receiptText)
+                previouslyClickedRefInBatch = nil
+                previousStepTriggeredUI = false
+                effectiveStatusOut = .acting
+            } else if case .editFile(let path, let target, let replacement) = step {
+                statusMessage = "正在编辑文件 · \(URL(fileURLWithPath: path).lastPathComponent)"
+                do {
+                    receiptText = try LocalWorkspaceTools.editFile(path: path, target: target, replacement: replacement)
+                    stagnationTracker.recordFileMutation()
+                    stateMachine.ledger.consecutiveStepFailures = 0
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    stateMachine.ledger.consecutiveStepFailures += 1
+                    if stateMachine.ledger.consecutiveStepFailures >= 3 { throw error }
+                    let errMsg = (error as? SlimSkydiveError)?.message ?? error.localizedDescription
+                    receiptText = "ERROR: \(errMsg)"
+                }
+                pendingWorkspaceReceipts.append(receiptText)
+                previouslyClickedRefInBatch = nil
+                previousStepTriggeredUI = false
+                effectiveStatusOut = .acting
+            } else if case .runCommand(let command, let cwd, let timeoutMs) = step {
+                statusMessage = "正在执行命令 · \(command.prefix(40))"
+                do {
+                    let rawReceipt = try await LocalWorkspaceTools.runCommand(command, cwd: cwd, timeoutMs: timeoutMs)
+                    receiptText = rawReceipt + (stagnationTracker.recordRunCommand(receipt: rawReceipt) ?? "")
+                    stateMachine.ledger.consecutiveStepFailures = 0
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    stateMachine.ledger.consecutiveStepFailures += 1
+                    if stateMachine.ledger.consecutiveStepFailures >= 3 { throw error }
+                    let errMsg = (error as? SlimSkydiveError)?.message ?? error.localizedDescription
+                    receiptText = "ERROR: \(errMsg)"
+                }
+                pendingWorkspaceReceipts.append(receiptText)
+                previouslyClickedRefInBatch = nil
+                previousStepTriggeredUI = false
+                // Always return control to the model to inspect real exitCode/stdout/stderr.
+                effectiveStatusOut = .acting
             } else {
-                statusMessage = "正在执行 · \(step.summary)"
+                statusMessage = englishSpeech ? "Acting · \(step.summary)" : "正在执行 · \(step.summary)"
                 setActuationPassthrough(true)
                 do {
                     let desiredFS = goalInitialFullScreen.map { !$0 }
@@ -2692,6 +3023,18 @@ final class SessionController: ObservableObject {
             let stepMs = DebugTraceStore.ms(tStep0.duration(to: .now))
 
             lastActionReceipt = receiptText
+            let pairedCallIndex = baseToolCallIndex + index
+            if pairedCallIndex < currentTurnActionToolCalls.count {
+                let tc = currentTurnActionToolCalls[pairedCallIndex]
+                currentTurnToolInteractions.append(
+                    ToolInteractionHistoryItem(
+                        id: tc.id,
+                        name: tc.name,
+                        argumentsJSON: tc.argumentsJSON,
+                        result: receiptText
+                    )
+                )
+            }
             if !hasCommittedNarration, !narration.isEmpty {
                 timeline.record("assistant", narration, frameID: latestFrame?.id)
                 hasCommittedNarration = true
@@ -2706,6 +3049,10 @@ final class SessionController: ObservableObject {
             timeline.record("executed", immutableReceipt, frameID: latestFrame?.id)
 
             if let tid = traceID {
+                let parsedCmd: (exitCode: Int?, stdout: String?, stderr: String?) = {
+                    if case .runCommand = step { return StepTrace.parseCommandResult(receiptText) }
+                    return (nil, nil, nil)
+                }()
                 debugTrace.updateTurn(tid) { trace in
                     trace.actuationTotalMs += stepMs
                     trace.stepTraces.append(
@@ -2713,14 +3060,23 @@ final class SessionController: ObservableObject {
                             index: trace.stepTraces.count + 1,
                             summary: step.summary,
                             safetyDecision: safetyLabel,
+                            safetyReason: safetyReason,
                             durationMs: stepMs,
-                            result: receiptText
+                            result: receiptText,
+                            exitCode: parsedCmd.exitCode,
+                            stdoutText: parsedCmd.stdout,
+                            stderrText: parsedCmd.stderr,
+                            isWorkspaceTool: step.isWorkspaceTool
                         )
                     )
                     trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
                 }
             }
-            debugTrace.logEvent("ACTUATOR", String(format: "%@ 完成 (%.1f ms)", step.summary, stepMs))
+            if receiptText.hasPrefix("ERROR: ") {
+                debugTrace.logEvent("TOOL_ERROR", String(format: "%@ 失败回传模型 (%.1f ms): %@", step.summary, stepMs, receiptText))
+            } else {
+                debugTrace.logEvent("ACTUATOR", String(format: "%@ 完成 (%.1f ms)", step.summary, stepMs))
+            }
         }
 
         return true
@@ -2737,6 +3093,13 @@ final class SessionController: ObservableObject {
     ) {
         turnTask = nil
         activeTraceID = nil
+        if terminalStatus == .completed {
+            let completedGoal = stateMachine.ledger.primaryGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanReply = assistantNarration.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !completedGoal.isEmpty && !cleanReply.isEmpty {
+                timeline.recordCompletedExchange(userGoal: completedGoal, assistantReply: cleanReply)
+            }
+        }
         if let nextQueued = stateMachine.popQueuedFollowUpOrBecomeIdle(
             terminalStatus: terminalStatus,
             assistantNarration: assistantNarration,
@@ -2758,6 +3121,8 @@ final class SessionController: ObservableObject {
         syncPhaseToPublishedUI()
         canopy.setBannerState(useScreen ? .activeListening : .hidden)
         canopy.hidePointer()
+        let localActuator = actuator
+        Task { await localActuator.endTaskASCIIGuard() }
         triggerBackgroundWorldRefresh(debounceMs: 40)
     }
 
@@ -2825,7 +3190,48 @@ final class SessionController: ObservableObject {
 
         switch status {
         case .acting:
+            if currentTurnWasAppendOnlyNative, let defects = lastTurnRepairDefects {
+                lastTurnRepairDefects = nil
+                if reviewCoordinator.beginRepairCycle(defects: defects) {
+                    activeTaskHistory.removeAll()
+                    stagnationTracker.reset()
+                    stateMachine.resetLoopHistoryForNewObservedCycle()
+                    debugTrace.logEvent("REVIEW_REPAIR", "独立核验退回修复 (Cycle \(reviewCoordinator.repairCyclesUsed)/\(reviewCoordinator.maxRepairCycles)): \(defects.prefix(160))")
+                    if let tid = traceID {
+                        debugTrace.updateTurn(tid) { trace in
+                            trace.outcome = .completed(status: "verifying → repair(\(reviewCoordinator.repairCyclesUsed))")
+                            trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
+                        }
+                        debugTrace.persistSnapshotIfDebug()
+                    }
+                    guard stateMachine.generation == generation, isSessionActive, gate.isValid(ticket) else { return }
+                    turnTask = nil
+                    activeTraceID = nil
+                    let nextGen = stateMachine.beginContinuationTurn()
+                    syncPhaseToPublishedUI()
+                    scheduleDecisionTurn(generation: nextGen, trigger: "独立核验退回修复")
+                    return
+                } else {
+                    if let tid = traceID {
+                        debugTrace.updateTurn(tid) { trace in
+                            trace.outcome = .completed(status: "repair_budget_exhausted")
+                            trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
+                        }
+                        debugTrace.persistSnapshotIfDebug()
+                    }
+                    finishTurnAndDrainOrIdle(
+                        terminalStatus: .needsUser,
+                        assistantNarration: "已完成 \(reviewCoordinator.maxRepairCycles) 轮自动修复，仍存在待处理问题：\n\(defects)",
+                        executedSteps: executedSteps,
+                        semanticSteps: semanticSteps
+                    )
+                    return
+                }
+            }
             let isReadOnlyBatch = !executedSteps.isEmpty && executedSteps.allSatisfy(\.isReadOnlyObservationTool)
+            let isWorkspaceOnlyBatch = !executedSteps.isEmpty && executedSteps.allSatisfy(\.isWorkspaceTool)
+            let capturedWorkspaceReceipts = pendingWorkspaceReceipts
+            pendingWorkspaceReceipts.removeAll()
             let semanticReceipts = executedSteps.map { $0.resolvedSemanticSummary(in: uiContext) }
             let waitMs: Double
             let diffMetrics: LumaSignature.DiffMetrics?
@@ -2840,7 +3246,9 @@ final class SessionController: ObservableObject {
                 // completely eliminating the 3-5s cloud LLM turn + `wait` blind gap between consecutive rounds!
                 let postClickFloorMs = max(0, stream.currentElapsedMs() - 60)
                 causalEpisodeFloorMs = max(causalEpisodeFloorMs, postClickFloorMs)
-                statusMessage = "已选择目标，零延迟自动守望下一轮（随时可语音打断）…"
+                statusMessage = englishSpeech
+                    ? "Target selected, auto-tracking next round at 30fps…"
+                    : "已选择目标，零延迟自动守望下一轮（随时可语音打断）…"
                 debugTrace.logEvent(
                     "AUTO_REARM",
                     "高置信目标点击完成，0ms 自动续挂下一轮 30fps 盯屏观测 (floor=\(postClickFloorMs)ms)"
@@ -2935,18 +3343,23 @@ final class SessionController: ObservableObject {
                     receipts: semanticReceipts.map { $0 + " 已执行" },
                     isReadOnly: true
                 )
-            } else if isReadOnlyBatch {
-                // Read-only perception/timing tools (`zoom`, `observe`, `wait`) MUST NEVER be diffed as UI mutations,
-                // stamped `[未引起界面响应]`, or added to `forbiddenDeadActions`!
+            } else if isReadOnlyBatch || isWorkspaceOnlyBatch {
+                // Read-only perception tools (`zoom`, `observe`, `wait`) and local workspace tools (`write_file`, `run_command`)
+                // MUST NEVER be pixel-diffed as screen mutations or stamped `[未引起界面响应]`.
                 waitMs = 0.0
                 diffMetrics = nil
                 changed = nil
-                pendingCausalDiff = PendingCausalDiff(
-                    uiContext: uiContext,
-                    signature: preBatchSignature,
-                    receipts: semanticReceipts.map { $0 + " 完成" },
-                    isReadOnly: true
-                )
+                let outcomeReceipts = (isWorkspaceOnlyBatch && !capturedWorkspaceReceipts.isEmpty)
+                    ? capturedWorkspaceReceipts
+                    : semanticReceipts.map { $0 + " 完成" }
+                if !executedSteps.isEmpty {
+                    pendingCausalDiff = PendingCausalDiff(
+                        uiContext: uiContext,
+                        signature: preBatchSignature,
+                        receipts: outcomeReceipts,
+                        isReadOnly: true
+                    )
+                }
             } else {
                 let tWait0 = ContinuousClock.now
                 await waitForPostActionFrame(
@@ -3002,17 +3415,17 @@ final class SessionController: ObservableObject {
                     deadSummaries: semanticReceipts
                 )
             }
-            if !isReadOnlyBatch, let diffMetrics, diffMetrics.regime == .none {
+            if !isReadOnlyBatch && !isWorkspaceOnlyBatch, let diffMetrics, diffMetrics.regime == .none {
                 timeline.markLatestExecutedStepsAsNoResponse(count: executedSteps.count)
             }
-            if !isReadOnlyBatch && changed == false && stateMachine.ledger.consecutiveNoEffectRepeats >= 1 {
+            if !isReadOnlyBatch && !isWorkspaceOnlyBatch && changed == false && stateMachine.ledger.consecutiveNoEffectRepeats >= 1 {
                 timeline.record(
                     "system_hint",
                     "Observation: Previous action (\(semanticReceipts.joined(separator: ", "))) produced NO visual change on the Primary Display.",
                     frameID: latestFrame?.id
                 )
             }
-            if !isReadOnlyBatch && changed == false && priorMatch && !Self.isRepeatableNavigationBatch(executedSteps) {
+            if !isReadOnlyBatch && !isWorkspaceOnlyBatch && changed == false && priorMatch && !Self.isRepeatableNavigationBatch(executedSteps) {
                 timeline.record(
                     "system_hint",
                     "Observation: You already executed (\(semanticReceipts.joined(separator: ", "))) recently during this instruction.",
@@ -3021,6 +3434,42 @@ final class SessionController: ObservableObject {
             }
 
             appendTurnToActiveHistory()
+
+            if currentTurnWasAppendOnlyNative {
+                let hasAnyWorkspaceStep = executedSteps.contains(where: \.isWorkspaceTool)
+                let hasFileMutation = executedSteps.contains {
+                    if case .writeFile = $0 { return true }
+                    if case .editFile = $0 { return true }
+                    return false
+                }
+                reviewCoordinator.recordTurnCompleted(hasWorkspaceStep: hasAnyWorkspaceStep, hasFileMutation: hasFileMutation)
+                if reviewCoordinator.verifyBudgetExhausted {
+                    if let tid = traceID {
+                        debugTrace.updateTurn(tid) { trace in
+                            trace.outcome = .completed(status: "verify_budget_exhausted")
+                            trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
+                        }
+                        debugTrace.persistSnapshotIfDebug()
+                    }
+                    finishTurnAndDrainOrIdle(
+                        terminalStatus: .needsUser,
+                        assistantNarration: "独立核验阶段已达轮次上限，请检查当前结果并告知是否需要继续调整。",
+                        executedSteps: executedSteps,
+                        semanticSteps: semanticSteps
+                    )
+                    return
+                }
+                if let verifyReason = reviewCoordinator.transitionToVerifyReason(
+                    stagnation: stagnationTracker,
+                    modelRequestedFinish: false
+                ) {
+                    reviewCoordinator.enterVerification()
+                    activeTaskHistory.removeAll()
+                    stagnationTracker.reset()
+                    stateMachine.resetLoopHistoryForNewObservedCycle()
+                    debugTrace.logEvent("REVIEW_VERIFY", "切换至独立核验阶段 (\(verifyReason))")
+                }
+            }
 
             if let tid = traceID {
                 debugTrace.updateTurn(tid) { trace in
@@ -3126,6 +3575,33 @@ final class SessionController: ObservableObject {
 
         case .completed:
             let canVerifyTurnLimit = (maxTurnsPerInstruction == 0 || stateMachine.ledger.turnsUsed < maxTurnsPerInstruction)
+            if currentTurnWasAppendOnlyNative,
+                canVerifyTurnLimit,
+                let verifyReason = reviewCoordinator.transitionToVerifyReason(
+                    stagnation: stagnationTracker,
+                    modelRequestedFinish: true
+                )
+            {
+                reviewCoordinator.enterVerification()
+                activeTaskHistory.removeAll()
+                stagnationTracker.reset()
+                stateMachine.resetLoopHistoryForNewObservedCycle()
+                debugTrace.logEvent("REVIEW_VERIFY", "完成前切换至独立核验阶段 (\(verifyReason))")
+                if let tid = traceID {
+                    debugTrace.updateTurn(tid) { trace in
+                        trace.outcome = .completed(status: "acting → independent verify")
+                        trace.totalWallMs = DebugTraceStore.ms(turnStartedClock.duration(to: .now))
+                    }
+                    debugTrace.persistSnapshotIfDebug()
+                }
+                guard stateMachine.generation == generation, isSessionActive, gate.isValid(ticket) else { return }
+                turnTask = nil
+                activeTraceID = nil
+                let nextGen = stateMachine.beginContinuationTurn()
+                syncPhaseToPublishedUI()
+                scheduleDecisionTurn(generation: nextGen, trigger: "独立核验 (finish→verify)")
+                return
+            }
             if useScreen,
                 stateMachine.ledger.completedNoOpVerifyCount < 1,
                 canVerifyTurnLimit,
@@ -3148,7 +3624,7 @@ final class SessionController: ObservableObject {
                     return
                 }
 
-                let postFrame = screenStream?.snapshotIfChangedOrStale(cachedFrame: latestFrame) ?? latestFrame
+                let postFrame = screenStream?.snapshotLatest(forceFreshEncode: true) ?? latestFrame
                 if let pf = postFrame {
                     latestFrame = pf
                     observedFrameCount = pf.id
@@ -3264,34 +3740,78 @@ final class SessionController: ObservableObject {
     private func resetActiveTaskMemory() {
         activeTaskHistory.removeAll()
         pendingCausalDiff = nil
+        pendingWorkspaceReceipts.removeAll()
         currentTurnHistoryUserText = ""
         currentTurnHistoryThumbnail = nil
         currentTurnAssistantRawJSON = ""
+        currentTurnActionToolCalls.removeAll()
+        currentTurnToolInteractions.removeAll()
         currentTurnHasSemanticDiff = false
+        currentTurnWasAppendOnlyNative = false
+        lastHistoryGoalText = ""
+        stagnationTracker.reset()
+        reviewCoordinator.reset()
+        loopGuardRecoveriesUsed = 0
+        totalLoopRecoveriesUsed = 0
+        elevatedEffortTurnsRemaining = 0
+        lastTurnRepairDefects = nil
         isAutomatedWatchTask = false
     }
 
-    /// Commits the current completed turn into `activeTaskHistory` using Option-A image retention:
-    /// strips images from all older turns so ONLY the most recent turn (`N - 1`) carries a compact `672×378` thumbnail.
+    /// Commits the current completed turn into `activeTaskHistory`.
+    /// Native tool-calling turns stay strictly append-only (batch-evicting images only after 3 retained frames
+    /// and trimming oldest turns only above a generous 180K-char safety ceiling) so KV prefix caching stays hot
+    /// and authored files remain intact in the model's context.
+    /// Non-native JSON turns retain Option-A single-thumbnail memory capped at 10 turns.
     private func appendTurnToActiveHistory() {
         let cleanJSON = currentTurnAssistantRawJSON.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanJSON.isEmpty else { return }
-        for idx in activeTaskHistory.indices {
-            activeTaskHistory[idx] = activeTaskHistory[idx].strippingImage()
+        if currentTurnWasAppendOnlyNative {
+            let maxRetainedImages = 20
+            let currentImageCount = activeTaskHistory.reduce(0) { $0 + ($1.imageJPEG == nil ? 0 : 1) }
+            if currentTurnHistoryThumbnail != nil && currentImageCount >= maxRetainedImages {
+                // Epoch-based eviction: strip older images in one batch while retaining the 8 most recent frames
+                // so cross-tab/cross-document visual memory stays intact mid-form and KV prefix stays hot for ~12 turns.
+                let keepTail = 8
+                let evictEnd = max(0, activeTaskHistory.count - keepTail)
+                for idx in 0..<evictEnd {
+                    activeTaskHistory[idx] = activeTaskHistory[idx].strippingImage()
+                }
+            }
+        } else {
+            for idx in activeTaskHistory.indices {
+                activeTaskHistory[idx] = activeTaskHistory[idx].strippingImage()
+            }
         }
         let userText = currentTurnHistoryUserText.isEmpty ? "目标: \(stateMachine.ledger.primaryGoal)" : currentTurnHistoryUserText
         activeTaskHistory.append(
             AgentHistoryTurn(
                 userText: userText,
                 imageJPEG: currentTurnHistoryThumbnail,
-                assistantJSON: cleanJSON
+                assistantJSON: cleanJSON,
+                toolInteractions: currentTurnToolInteractions
             )
         )
-        if activeTaskHistory.count > 6 {
-            activeTaskHistory.removeFirst(activeTaskHistory.count - 6)
+        if currentTurnWasAppendOnlyNative {
+            let maxChars = 180_000
+            func footprint() -> Int {
+                activeTaskHistory.reduce(0) { sum, turn in
+                    let toolLen = turn.toolInteractions.reduce(0) { $0 + $1.argumentsJSON.count + $1.result.count }
+                    return sum + turn.userText.count + turn.assistantJSON.count + toolLen
+                }
+            }
+            // Keep `activeTaskHistory[0]` (Turn 1 containing the original user goal) anchored forever
+            // so long multi-step workflows (> 40 turns) never suffer goal amnesia and call `finish()` early.
+            while activeTaskHistory.count > 64 || (activeTaskHistory.count > 2 && footprint() > maxChars) {
+                activeTaskHistory.remove(at: 1)
+            }
+        } else if activeTaskHistory.count > 10 {
+            activeTaskHistory.removeFirst(activeTaskHistory.count - 10)
         }
         currentTurnAssistantRawJSON = ""
         currentTurnHistoryThumbnail = nil
+        currentTurnActionToolCalls.removeAll()
+        currentTurnToolInteractions.removeAll()
     }
 
     private func waitForPostActionFrame(
@@ -3367,16 +3887,34 @@ final class SessionController: ObservableObject {
     }
 
     func dismissReadingReply() {
+        readingReplyAutoDismissTask?.cancel()
+        readingReplyAutoDismissTask = nil
         readingReply = nil
     }
 
-    private func showReadingReply(label: String, text: String, isWarning: Bool) {
+    private func showReadingReply(
+        label: String,
+        text: String,
+        isWarning: Bool,
+        autoDismissSeconds: Double? = 5.5
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if let current = readingReply, current.text == trimmed, current.label == label {
             return
         }
-        readingReply = HUDReply(label: label, text: trimmed, isWarning: isWarning)
+        readingReplyAutoDismissTask?.cancel()
+        let reply = HUDReply(label: label, text: trimmed, isWarning: isWarning)
+        readingReply = reply
+        if let delay = autoDismissSeconds, delay > 0 {
+            let replyID = reply.id
+            readingReplyAutoDismissTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.readingReply?.id == replyID else { return }
+                self.readingReply = nil
+                self.readingReplyAutoDismissTask = nil
+            }
+        }
     }
 
     // MARK: - Helpers
@@ -3397,7 +3935,7 @@ final class SessionController: ObservableObject {
             return ref != nil || (x != nil && y != nil)
         case .drag:
             return true
-        case .hotkey, .invokeMenu, .openApp, .openURL, .wait, .zoom, .observe:
+        case .hotkey, .invokeMenu, .openApp, .openURL, .wait, .zoom, .observe, .readFile, .writeFile, .editFile, .runCommand:
             return false
         }
     }
@@ -3427,7 +3965,7 @@ final class SessionController: ObservableObject {
                     return false
                 }
                 return true
-            case .move, .wait, .zoom, .observe:
+            case .move, .wait, .zoom, .observe, .readFile, .writeFile, .editFile, .runCommand:
                 return false
             }
         }
@@ -3487,31 +4025,6 @@ final class SessionController: ObservableObject {
     }
 
     nonisolated private static func extractStreamingNarrationPreview(from partialJSON: String) -> String? {
-        guard let keyRange = partialJSON.range(of: "\"narration\"") else { return nil }
-        let afterKey = partialJSON[keyRange.upperBound...]
-        guard let colonIdx = afterKey.firstIndex(of: ":") else { return nil }
-        let afterColon = afterKey[afterKey.index(after: colonIdx)...].drop(while: { $0.isWhitespace })
-        guard afterColon.first == "\"" else { return nil }
-        let body = afterColon.dropFirst()
-        var out = ""
-        var escaped = false
-        for ch in body {
-            if escaped {
-                if ch == "n" { out.append(" ") } else { out.append(ch) }
-                escaped = false
-                continue
-            }
-            if ch == "\\" {
-                escaped = true
-                continue
-            }
-            if ch == "\"" {
-                break
-            }
-            out.append(ch)
-            if out.count >= 160 { break }
-        }
-        let clean = out.trimmingCharacters(in: .whitespacesAndNewlines)
-        return clean.count >= 2 ? clean : nil
+        StreamingJSON.topLevelStringPreview(forKey: "narration", in: partialJSON, maxChars: 160)
     }
 }

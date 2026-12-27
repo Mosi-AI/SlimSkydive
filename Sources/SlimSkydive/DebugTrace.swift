@@ -20,13 +20,83 @@ enum TurnOutcome: Equatable, Sendable {
     }
 }
 
+struct TokenUsageTrace: Equatable, Sendable {
+    var promptTokens: Int = 0
+    var completionTokens: Int = 0
+    var cacheHitTokens: Int = 0
+
+    var cacheHitRatio: Double? {
+        guard promptTokens > 0 else { return nil }
+        return Double(cacheHitTokens) / Double(promptTokens)
+    }
+}
+
+struct ToolCallTrace: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let argumentsJSON: String
+
+    var prettyArguments: String {
+        guard let data = argumentsJSON.data(using: .utf8),
+            let obj = try? JSONSerialization.jsonObject(with: data),
+            let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
+        else {
+            return argumentsJSON
+        }
+        return String(decoding: pretty, as: UTF8.self)
+    }
+
+    var shortBadgeText: String {
+        if name == "write_file",
+            let data = argumentsJSON.data(using: .utf8),
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let path = obj["path"] as? String
+        {
+            let bytes = (obj["content"] as? String)?.utf8.count ?? 0
+            return "write_file(\(URL(fileURLWithPath: path).lastPathComponent), \(bytes)B)"
+        }
+        if name == "run_command",
+            let data = argumentsJSON.data(using: .utf8),
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let cmd = obj["command"] as? String
+        {
+            let head = cmd.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32)
+            return "run_command(\(head))"
+        }
+        return name
+    }
+}
+
 struct StepTrace: Identifiable, Equatable, Sendable {
     let id = UUID()
     let index: Int
     let summary: String
     let safetyDecision: String
+    var safetyReason: String?
     var durationMs: Double?
     var result: String
+    var exitCode: Int?
+    var stdoutText: String?
+    var stderrText: String?
+    var isWorkspaceTool: Bool = false
+
+    /// Parses structured `exitCode=N | stdout=... | stderr=...` output from `LocalWorkspaceTools.runCommand`.
+    static func parseCommandResult(_ raw: String) -> (exitCode: Int?, stdout: String?, stderr: String?) {
+        var exitCode: Int?
+        var stdout: String?
+        var stderr: String?
+        let parts = raw.components(separatedBy: " | ")
+        for part in parts {
+            if part.hasPrefix("exitCode="), let code = Int(part.dropFirst("exitCode=".count)) {
+                exitCode = code
+            } else if part.hasPrefix("stdout=") {
+                stdout = String(part.dropFirst("stdout=".count))
+            } else if part.hasPrefix("stderr=") {
+                stderr = String(part.dropFirst("stderr=".count))
+            }
+        }
+        return (exitCode, stdout, stderr)
+    }
 }
 
 struct DebugEventEntry: Identifiable, Sendable {
@@ -47,6 +117,21 @@ struct TurnTrace: Identifiable, Sendable {
     let model: String
     var effort: String
     var isIncremental: Bool
+
+    // Protocol & Retry Telemetry
+    var protocolMode: String = "JSON"
+    var toolSchemaCount: Int = 0
+    var historyTurnCount: Int = 0
+    var historyHasThumbnail: Bool = false
+    var finishReason: String?
+    var retryCount: Int = 0
+    var retryReason: String?
+    var firstAttemptRawOutput: String?
+    var usage: TokenUsageTrace?
+
+    // Context Snapshot
+    var lastActionOutcomeSnapshot: String?
+    var forbiddenDeadSnapshot: [String] = []
 
     // Full-pipeline stage latencies (milliseconds)
     var speechDurationMs: Double?
@@ -74,8 +159,10 @@ struct TurnTrace: Identifiable, Sendable {
     var referenceFrameInfo: String?
 
     // Exact Model Output
+    var reasoningOutput: String = ""
     var rawStreamingOutput: String = ""
     var deltaChunkCount: Int = 0
+    var toolCalls: [ToolCallTrace] = []
     var parsedPlanText: String = ""
     var stepTraces: [StepTrace] = []
     var outcome: TurnOutcome = .running(stage: "采样感知")
@@ -84,7 +171,7 @@ struct TurnTrace: Identifiable, Sendable {
 enum DebugTab: String, CaseIterable, Identifiable {
     case waterfall = "全链路耗时瀑布"
     case modelInput = "模型输入 (画面 + Prompt)"
-    case modelOutput = "模型返回 (流式 Raw + 解析)"
+    case modelOutput = "模型返回 (工具 + Raw)"
     case eventLog = "实时事件流"
 
     var id: String { rawValue }
@@ -94,6 +181,9 @@ enum DebugTab: String, CaseIterable, Identifiable {
 final class DebugTraceStore: ObservableObject {
     @Published var activeTab: DebugTab = .waterfall
     @Published var copiedBanner: String?
+    @Published var eventSearchText: String = ""
+    @Published var eventCategoryFilter: String = "ALL"
+
     // Live gauges
     @Published var warmupState: String = "未预热"
     @Published var warmupDurationMs: Double?
@@ -126,11 +216,23 @@ final class DebugTraceStore: ObservableObject {
         return Double(c.seconds) * 1000.0 + Double(c.attoseconds) / 1e15
     }
 
+    var sessionUsageTotals: TokenUsageTrace {
+        var total = TokenUsageTrace()
+        for t in turns {
+            if let u = t.usage {
+                total.promptTokens += u.promptTokens
+                total.completionTokens += u.completionTokens
+                total.cacheHitTokens += u.cacheHitTokens
+            }
+        }
+        return total
+    }
+
     func logEvent(_ category: String, _ detail: String) {
         let rel = Self.ms(clockOrigin.duration(to: .now))
         events.append(DebugEventEntry(timestamp: Date(), relativeMs: rel, category: category, detail: detail))
-        if events.count > 400 {
-            events.removeFirst(events.count - 400)
+        if events.count > 600 {
+            events.removeFirst(events.count - 600)
         }
     }
 
@@ -189,6 +291,7 @@ final class DebugTraceStore: ObservableObject {
 
     func exportDiagnosticMarkdown(for turn: TurnTrace?, maxRecentTurns: Int = 1) -> String {
         var out: [String] = []
+        let totals = sessionUsageTotals
         out.append("# SlimSkydive Full-Pipeline Diagnostic Dump")
         out.append("- Warmup: \(warmupState)" + (warmupDurationMs.map { String(format: " (%.1f ms)", $0) } ?? ""))
         out.append(
@@ -199,6 +302,10 @@ final class DebugTraceStore: ObservableObject {
         )
         out.append(String(format: "- Live AX: %@ (%d controls, %.1f ms)", liveAXApp, liveAXElementCount, liveAXScanMs))
         out.append("- Live Voice: \(liveVoiceState)")
+        if totals.promptTokens > 0 || totals.completionTokens > 0 {
+            let hitStr = totals.cacheHitRatio.map { String(format: " (cache hit %.1f%%)", $0 * 100) } ?? ""
+            out.append("- Session Tokens: prompt=\(totals.promptTokens), cacheHit=\(totals.cacheHitTokens)\(hitStr), completion=\(totals.completionTokens)")
+        }
 
         let turnsToDump: [TurnTrace]
         if let specific = turn {
@@ -214,8 +321,21 @@ final class DebugTraceStore: ObservableObject {
         for t in turnsToDump {
             out.append("\n## Turn #\(t.turnNumber) — \(t.outcome.label)")
             out.append("- Trigger: \(t.trigger)")
-            out.append("- Provider / Model: \(t.provider) / \(t.model) (effort=\(t.effort), incremental=\(t.isIncremental))")
+            out.append("- Provider / Model: \(t.provider) / \(t.model) (effort=\(t.effort), protocol=\(t.protocolMode), tools=\(t.toolSchemaCount), incremental=\(t.isIncremental))")
+            out.append("- History: \(t.historyTurnCount) turns (thumbnail=\(t.historyHasThumbnail ? "yes" : "no"))"
+                + (t.finishReason.map { " | finishReason=\($0)" } ?? "")
+                + (t.retryCount > 0 ? " | retries=\(t.retryCount) (\(t.retryReason ?? "format"))" : ""))
+            if let u = t.usage {
+                let hitStr = u.cacheHitRatio.map { String(format: " (%.1f%%)", $0 * 100) } ?? ""
+                out.append("- Tokens: prompt=\(u.promptTokens), cacheHit=\(u.cacheHitTokens)\(hitStr), completion=\(u.completionTokens)")
+            }
             out.append("- User Input: \(t.userText)")
+            if let outcome = t.lastActionOutcomeSnapshot, !outcome.isEmpty {
+                out.append("- Last Action Outcome: \(outcome)")
+            }
+            if !t.forbiddenDeadSnapshot.isEmpty {
+                out.append("- Forbidden Dead Actions: [\(t.forbiddenDeadSnapshot.joined(separator: " | "))]")
+            }
             out.append("\n### Latency Breakdown (ms)")
             if let sd = t.speechDurationMs { out.append(String(format: "- Speech Utterance Duration: %.1f ms", sd)) }
             if let ep = t.endpointToFinalMs { out.append(String(format: "- Silence/Endpoint -> Final ASR: %.1f ms", ep)) }
@@ -230,12 +350,34 @@ final class DebugTraceStore: ObservableObject {
             out.append(String(format: "- Post-Action Frame Wait: %.1f ms", t.postActionWaitMs))
             out.append(String(format: "- **Turn Total Wall Time**: **%.1f ms**", t.totalWallMs))
 
+            if !t.toolCalls.isEmpty {
+                out.append("\n### Tool Calls (\(t.toolCalls.count))")
+                for tc in t.toolCalls {
+                    let argPreview = tc.argumentsJSON.count > 2000
+                        ? String(tc.argumentsJSON.prefix(2000)) + "…(truncated)"
+                        : tc.argumentsJSON
+                    out.append("- `\(tc.name)` (id=\(tc.id)): `\(argPreview)`")
+                }
+            }
+
             if !t.stepTraces.isEmpty {
                 out.append("\n### Executed Steps")
                 for s in t.stepTraces {
                     let d = s.durationMs.map { String(format: "%.1f ms", $0) } ?? "-"
-                    out.append("- Step \(s.index): \(s.summary) [\(s.safetyDecision)] (\(d)) -> \(s.result)")
+                    let exitTag = s.exitCode.map { " [exit=\($0)]" } ?? ""
+                    let reasonTag = s.safetyReason.map { " (\($0))" } ?? ""
+                    out.append("- Step \(s.index): \(s.summary) [\(s.safetyDecision)\(reasonTag)]\(exitTag) (\(d)) -> \(s.result)")
                 }
+            }
+
+            if !t.reasoningOutput.isEmpty {
+                out.append("\n### Reasoning Trace")
+                out.append("```text\n\(t.reasoningOutput.prefix(3000))\n```")
+            }
+
+            if let firstRaw = t.firstAttemptRawOutput, !firstRaw.isEmpty {
+                out.append("\n### Rejected First Attempt (before retry)")
+                out.append("```text\n\(firstRaw.prefix(2000))\n```")
             }
 
             if !t.turnPrompt.isEmpty {
@@ -250,7 +392,7 @@ final class DebugTraceStore: ObservableObject {
         }
 
         out.append("\n## Recent Event Timeline")
-        for ev in events.suffix(80) {
+        for ev in events.suffix(120) {
             out.append(String(format: "- [+%.1f ms] [%@] %@", ev.relativeMs, ev.category, ev.detail))
         }
         return out.joined(separator: "\n")

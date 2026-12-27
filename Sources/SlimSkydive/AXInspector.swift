@@ -743,6 +743,10 @@ actor AXInspector {
         var visited = 0
         var collected: [CandidateControl] = []
         collected.reserveCapacity(180)
+        // Opportunistic compact leaf `AXStaticText` tiles inside `inContentArea` (e.g. React/Vue delegated-onClick `<div>` grids/cards):
+        // promoted ONLY if an unindexed >= 35% central viewport band has zero interactive AX controls.
+        var sparseContentStaticTexts: [CandidateControl] = []
+        sparseContentStaticTexts.reserveCapacity(48)
         var roleDescByRawRole: [String: String] = [:]
         var uniqueRoleDescs: [String] = []
         var truncatedByBudget = false
@@ -809,6 +813,42 @@ actor AXInspector {
                     } else {
                         knownAnonymousWrapper = true
                     }
+                }
+            }
+
+            if rawRole == "AXStaticText",
+                current.inContentArea,
+                !entersPopupMenu,
+                sparseContentStaticTexts.count < 48,
+                let rawText = copyString(node, kAXValueAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !rawText.isEmpty,
+                rawText.count <= 24,
+                let bounds = copyBounds(node)
+            {
+                let vis = bounds.intersection(current.clipRect)
+                if !vis.isNull,
+                    vis.width >= 6, vis.width <= 260,
+                    vis.height >= 10, vis.height <= 96,
+                    !current.occludingRects.contains(where: { $0.contains(CGPoint(x: vis.midX, y: vis.midY)) }),
+                    let normBox = geometry.toNormalized(vis)
+                {
+                    sparseContentStaticTexts.append(
+                        CandidateControl(
+                            handle: node,
+                            rawRole: rawRole,
+                            role: "text",
+                            label: UIElementSnapshot.sanitizeText(rawText, maxLength: 32),
+                            value: nil,
+                            visibleQuartzBounds: vis,
+                            box: normBox,
+                            enabled: true,
+                            focused: false,
+                            secure: false,
+                            pressable: false,
+                            editable: false,
+                            isOverlayOrMenu: entersModal
+                        )
+                    )
                 }
             }
 
@@ -901,7 +941,7 @@ actor AXInspector {
         }
 
         // 1. Universal Spatial-Semantic Dominance NMS across all parent/child/duplicate AX candidates
-        let deduplicated = SceneGraphGeometry.deduplicateBySpatialDominance(
+        var deduplicated = SceneGraphGeometry.deduplicateBySpatialDominance(
             collected,
             box: \.box,
             role: \.role,
@@ -909,6 +949,32 @@ actor AXInspector {
             editable: \.editable,
             focused: \.focused
         )
+
+        // 1b. Promote standalone compact leaf `AXStaticText` tiles inside a large (>= 35% height) unindexed central content band
+        //     (handles modern React/Vue delegated-`onClick` `<div>` boards, grids, calendars, and cards with zero-offset DOM bounds).
+        if !sparseContentStaticTexts.isEmpty,
+            let emptyBand = SceneGraphGeometry.largestUnindexedVerticalBand(
+                controlBoxes: deduplicated.map(\.box),
+                windowBox: windowBox
+            )
+        {
+            let bandMinY = emptyBand.minY - 8
+            let bandMaxY = emptyBand.maxY + 8
+            let promoted = sparseContentStaticTexts.filter { item in
+                let cy = item.box.center.y
+                return cy >= bandMinY && cy <= bandMaxY
+            }
+            if !promoted.isEmpty {
+                deduplicated = SceneGraphGeometry.deduplicateBySpatialDominance(
+                    deduplicated + promoted,
+                    box: \.box,
+                    role: \.role,
+                    label: \.label,
+                    editable: \.editable,
+                    focused: \.focused
+                )
+            }
+        }
 
         // 2. Compute empirical 2D spatial grid `AXCoverage` across the full deduplicated window scene graph
         let coverage = SceneGraphGeometry.computeAXCoverage(

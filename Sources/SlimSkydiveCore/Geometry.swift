@@ -197,3 +197,94 @@ public struct CaptureGeometry: Codable, Equatable, Sendable {
         quartzToAppKit(toQuartz(rect))
     }
 }
+
+/// Pure, monotonic stability gate for cross-display window relocation and post-fullscreen exit settling.
+/// Prevents returning `.ready` on transient WindowServer frames mid-animation before Space reassignment completes,
+/// and resets the dwell timer + schedules retries if macOS snaps the window back off-primary.
+public struct RelocationStabilityState: Equatable, Sendable {
+    public enum Decision: Equatable, Sendable {
+        case ready
+        case requestMove
+        case wait
+    }
+
+    public let exitFullscreenSettleMs: Int
+    public let postMoveReadyDwellMs: Int
+    public let postExitFSReadyDwellMs: Int
+    public let moveRetryIntervalMs: Int
+    public let maxMoveAttempts: Int
+
+    public private(set) var exitedFullscreenAtMs: Int?
+    public private(set) var moveAttempts: Int = 0
+    public private(set) var lastMoveAtMs: Int?
+    public private(set) var readySinceMs: Int?
+
+    public init(
+        exitFullscreenSettleMs: Int = 800,
+        postMoveReadyDwellMs: Int = 250,
+        postExitFSReadyDwellMs: Int = 450,
+        moveRetryIntervalMs: Int = 250,
+        maxMoveAttempts: Int = 6
+    ) {
+        self.exitFullscreenSettleMs = exitFullscreenSettleMs
+        self.postMoveReadyDwellMs = postMoveReadyDwellMs
+        self.postExitFSReadyDwellMs = postExitFSReadyDwellMs
+        self.moveRetryIntervalMs = moveRetryIntervalMs
+        self.maxMoveAttempts = maxMoveAttempts
+    }
+
+    public mutating func markExitedFullscreen(atMs nowMs: Int) {
+        if exitedFullscreenAtMs == nil {
+            exitedFullscreenAtMs = nowMs
+        }
+        readySinceMs = nil
+    }
+
+    public mutating func markMoved(atMs nowMs: Int) {
+        moveAttempts += 1
+        lastMoveAtMs = nowMs
+        readySinceMs = nil
+    }
+
+    public mutating func evaluate(
+        nowMs: Int,
+        boundsOnPrimaryAndVisible: Bool,
+        posSettable: Bool,
+        isFullScreen: Bool
+    ) -> Decision {
+        if boundsOnPrimaryAndVisible {
+            // Fast path: already settled on the primary display with zero relocation or FS exit.
+            if moveAttempts == 0 && exitedFullscreenAtMs == nil {
+                return .ready
+            }
+            if let exitMs = exitedFullscreenAtMs, (nowMs - exitMs) < exitFullscreenSettleMs {
+                readySinceMs = nil
+                return .wait
+            }
+            guard let since = readySinceMs else {
+                readySinceMs = nowMs
+                return .wait
+            }
+            let requiredDwell = exitedFullscreenAtMs != nil ? postExitFSReadyDwellMs : postMoveReadyDwellMs
+            return (nowMs - since) >= requiredDwell ? .ready : .wait
+        }
+
+        readySinceMs = nil
+        guard !isFullScreen, posSettable else {
+            return .wait
+        }
+        if let exitMs = exitedFullscreenAtMs, (nowMs - exitMs) < exitFullscreenSettleMs {
+            return .wait
+        }
+        if moveAttempts == 0 {
+            return .requestMove
+        }
+        if moveAttempts < maxMoveAttempts,
+            let lastMove = lastMoveAtMs,
+            (nowMs - lastMove) >= moveRetryIntervalMs
+        {
+            return .requestMove
+        }
+        return .wait
+    }
+}

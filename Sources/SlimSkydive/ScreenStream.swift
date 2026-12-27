@@ -143,9 +143,10 @@ final class PrimaryScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let filter = SCContentFilter(display: scDisplay, excludingApplications: excludedApps, exceptingWindows: [])
 
         let config = SCStreamConfiguration()
-        // Align uniformly to standard 28×28 ViT patch grids (`1344 = 48×28`, `756 = 27×28` at 16:9):
-        // preserves full native VLM vision-encoder patch resolution while cutting Base64 transport overhead ~3x across all apps!
-        let maxLongEdge: CGFloat = 1344.0
+        // Capture high-DPI `2560` long-edge source frames for razor-sharp Apple Vision OCR on non-AX pro apps
+        // (Blender/Figma/CAD/dark-theme UIs) and crisp `zoom` ROI crops; `SoMAnnotator.prepareBaseCanvas` still
+        // downscales VLM upload JPEGs to `1344×756` (28×28 ViT patch aligned) so network & token cost stay identical!
+        let maxLongEdge: CGFloat = 2560.0
         let naturalScale = CGFloat(filter.pointPixelScale)
         let downscale = min(naturalScale, maxLongEdge / max(CGFloat(scDisplay.width), CGFloat(scDisplay.height)))
         config.width = max(640, Int((CGFloat(scDisplay.width) * downscale).rounded()))

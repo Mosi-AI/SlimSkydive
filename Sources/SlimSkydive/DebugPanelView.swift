@@ -14,19 +14,19 @@ struct DebugPanelView: View {
 
             HSplitView {
                 turnSidebar
-                    .frame(minWidth: 230, idealWidth: 260, maxWidth: 320)
+                    .frame(minWidth: 250, idealWidth: 280, maxWidth: 350)
 
                 detailPane
-                    .frame(minWidth: 580, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 880, minHeight: 580)
+        .frame(minWidth: 960, minHeight: 620)
     }
 
     // MARK: - Top Live Gauges Bar
 
     private var liveMetricsHeader: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
             metricBadge(
                 title: "模型长连接",
                 value: traceStore.warmupState + (traceStore.warmupDurationMs.map { String(format: " (%.0fms)", $0) } ?? ""),
@@ -39,11 +39,10 @@ struct DebugPanelView: View {
                 value: traceStore.liveFrameID == 0
                     ? "未采集"
                     : String(
-                        format: "#%llu · %@ · %.0fKB · 编%.1fms · Δ%.1f",
+                        format: "#%llu · %@ · %.0fKB · Δ%.1f",
                         traceStore.liveFrameID,
                         traceStore.liveFrameResolution,
                         traceStore.liveFrameKB,
-                        traceStore.liveFrameEncodeMs,
                         traceStore.liveLumaMeanDelta
                     ),
                 icon: "display",
@@ -51,9 +50,9 @@ struct DebugPanelView: View {
             )
 
             metricBadge(
-                title: "AX 控件树",
+                title: "AX / OCR",
                 value: String(
-                    format: "%@ · %d项 · %.1fms",
+                    format: "%@ · %d项 · %.0fms",
                     traceStore.liveAXApp,
                     traceStore.liveAXElementCount,
                     traceStore.liveAXScanMs
@@ -62,10 +61,21 @@ struct DebugPanelView: View {
                 tint: .purple
             )
 
+            let totals = traceStore.sessionUsageTotals
+            if totals.promptTokens > 0 || totals.completionTokens > 0 {
+                let hitStr = totals.cacheHitRatio.map { String(format: " · 缓存%.0f%%", $0 * 100) } ?? ""
+                metricBadge(
+                    title: "累计 Token",
+                    value: "入\(formatCompact(totals.promptTokens)) / 出\(formatCompact(totals.completionTokens))\(hitStr)",
+                    icon: "cpu",
+                    tint: .indigo
+                )
+            }
+
             metricBadge(
-                title: "流式语音",
+                title: "语音",
                 value: traceStore.liveVoiceState
-                    + (traceStore.lastEndpointToFinalMs.map { String(format: " (端点%.0fms)", $0) } ?? ""),
+                    + (traceStore.lastEndpointToFinalMs.map { String(format: " (%.0fms)", $0) } ?? ""),
                 icon: "waveform",
                 tint: .orange
             )
@@ -79,10 +89,19 @@ struct DebugPanelView: View {
             }
 
             Button {
+                let dump = traceStore.exportDiagnosticMarkdown(for: nil, maxRecentTurns: 40)
+                copyToPasteboard(dump, toast: "已复制全部轮次 Markdown")
+            } label: {
+                Label("导出全部", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
                 let dump = traceStore.exportDiagnosticMarkdown(for: traceStore.selectedTurn)
                 copyToPasteboard(dump, toast: "已复制本轮完整诊断 Markdown")
             } label: {
-                Label("复制完整诊断", systemImage: "doc.on.doc")
+                Label("复制本轮", systemImage: "doc.on.doc")
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -121,6 +140,9 @@ struct DebugPanelView: View {
                 Text("决策轮次 (\(traceStore.turns.count))")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
+                Text("共 \(traceStore.events.count) 事件")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
             .padding(10)
 
@@ -143,27 +165,32 @@ struct DebugPanelView: View {
             } else {
                 List(traceStore.turns, selection: $traceStore.selectedTurnID) { turn in
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                        HStack(spacing: 5) {
                             Text("#\(turn.turnNumber)")
                                 .font(.caption.monospacedDigit().weight(.bold))
-                            Text(turn.trigger)
-                                .font(.caption2)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(.secondary.opacity(0.16), in: Capsule())
+                            chip(turn.protocolMode == "Native Tools" ? "Tools" : (turn.protocolMode == "JSON Fallback" ? "Fallback" : "JSON"),
+                                 tint: turn.protocolMode == "Native Tools" ? .teal : .orange)
+                            if turn.retryCount > 0 {
+                                chip("重试×\(turn.retryCount)", tint: .red)
+                            }
                             Spacer()
                             Text(String(format: "%.0f ms", turn.totalWallMs))
                                 .font(.caption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(turn.totalWallMs > 4000 ? .orange : .primary)
                         }
 
-                        if !turn.userText.isEmpty {
+                        if !turn.toolCalls.isEmpty {
+                            Text(turn.toolCalls.map(\.shortBadgeText).joined(separator: " · "))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.teal)
+                                .lineLimit(1)
+                        } else if !turn.userText.isEmpty {
                             Text(turn.userText)
                                 .font(.caption)
                                 .lineLimit(1)
                         }
 
-                        HStack {
+                        HStack(spacing: 6) {
                             Circle()
                                 .fill(colorForOutcome(turn.outcome))
                                 .frame(width: 7, height: 7)
@@ -172,8 +199,13 @@ struct DebugPanelView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Spacer()
+                            if let ratio = turn.usage?.cacheHitRatio {
+                                Text(String(format: "Hit%.0f%%", ratio * 100))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(ratio >= 0.4 ? .green : .secondary)
+                            }
                             if let ttft = turn.ttftMs {
-                                Text(String(format: "TTFT %.0fms", ttft))
+                                Text(String(format: "%.0fms", ttft))
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -216,7 +248,7 @@ struct DebugPanelView: View {
             } else {
                 VStack {
                     Spacer()
-                    Text("从左侧选择一个轮次查看全链路耗时、输入画面、Prompt 与模型返回原文。")
+                    Text("从左侧选择一个轮次查看全链路耗时、工具调用、Stdout/Stderr、输入画面与原始返回。")
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
@@ -224,25 +256,43 @@ struct DebugPanelView: View {
         }
     }
 
-    // MARK: - Tab 1: Latency Waterfall
+    // MARK: - Tab 1: Latency Waterfall + Context & Step Details
 
     private func waterfallView(for turn: TurnTrace) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 // Header Summary Card
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Turn #\(turn.turnNumber) · \(turn.provider) · \(turn.model) (effort: \(turn.effort))")
+                        Text("Turn #\(turn.turnNumber) · \(turn.provider) · \(turn.model)")
                             .font(.headline)
                         Spacer()
-                        Text(String(format: "端到端总耗时：%.1f ms (%.2f s)", turn.totalWallMs, turn.totalWallMs / 1000.0))
+                        Text(String(format: "端到端：%.1f ms (%.2f s)", turn.totalWallMs, turn.totalWallMs / 1000.0))
                             .font(.subheadline.monospacedDigit().weight(.bold))
+                    }
+                    HStack(spacing: 6) {
+                        chip("effort: \(turn.effort)", tint: turn.effort == "none" ? .gray : .purple)
+                        chip(turn.protocolMode, tint: turn.protocolMode == "Native Tools" ? .teal : .orange)
+                        chip("记忆 \(turn.historyTurnCount) 轮" + (turn.historyHasThumbnail ? "·含图" : ""), tint: .blue)
+                        if turn.toolSchemaCount > 0 {
+                            chip("\(turn.toolSchemaCount) 工具", tint: .cyan)
+                        }
+                        if let fr = turn.finishReason {
+                            chip("finish: \(fr)", tint: fr == "length" ? .red : .green)
+                        }
+                        if turn.retryCount > 0 {
+                            chip("重试×\(turn.retryCount) \(turn.retryReason ?? "")", tint: .red)
+                        }
+                        if let u = turn.usage {
+                            let hit = u.cacheHitRatio.map { String(format: " (%.0f%%)", $0 * 100) } ?? ""
+                            chip("Tokens 入\(u.promptTokens) 缓存\(u.cacheHitTokens)\(hit) 出\(u.completionTokens)", tint: .indigo)
+                        }
                     }
                     Text("用户目标：\(turn.userText.isEmpty ? "(空)" : turn.userText)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
-                    Text("状态：\(turn.outcome.label)  ·  当前画面：\(turn.currentFrameInfo)")
+                    Text("状态：\(turn.outcome.label)  ·  触发：\(turn.trigger)  ·  当前画面：\(turn.currentFrameInfo)")
                         .font(.caption)
                         .foregroundStyle(colorForOutcome(turn.outcome))
                 }
@@ -258,101 +308,91 @@ struct DebugPanelView: View {
                         .font(.subheadline.weight(.semibold))
 
                     if let sd = turn.speechDurationMs {
-                        stageRow("0. 用户开口说话时长 (Onset → Silence Endpoint)", ms: sd, total: nil, color: .gray, note: "说话过程本身（与预热并行）")
+                        stageRow("0. 用户开口说话时长 (Onset → Silence Endpoint)", ms: sd, total: nil, color: .gray, note: "说话过程本身")
                     }
                     if let ep = turn.endpointToFinalMs {
-                        stageRow("1. 语音静音端点 → 最终转写收敛 (Endpoint → Final ASR)", ms: ep, total: turn.totalWallMs + ep, color: .orange, note: "本机流式听写收尾")
+                        stageRow("1. 语音静音端点 → 最终转写收敛", ms: ep, total: turn.totalWallMs + ep, color: .orange, note: "本机流式听写收尾")
                     }
-                    stageRow(
-                        "2. 主屏最新帧抓取与 JPEG 编码",
-                        ms: turn.frameCaptureEncodeMs,
-                        total: turn.totalWallMs,
-                        color: .blue,
-                        note: turn.currentFrameInfo
-                    )
-                    stageRow(
-                        "3. 辅助功能树 (@ref) 快照提取",
-                        ms: turn.axSnapshotMs,
-                        total: turn.totalWallMs,
-                        color: .purple,
-                        note: "\(turn.axElementCount) 个交互控件" + (turn.axPrewarmed ? " (命中说话期预采样)" : "")
-                    )
-                    stageRow(
-                        "4. Prompt 与上下文组装",
-                        ms: turn.promptBuildMs,
-                        total: turn.totalWallMs,
-                        color: .cyan,
-                        note: "\(turn.turnPrompt.count) 字符 (增量会话=\(turn.isIncremental ? "是" : "否"))"
-                    )
-                    stageRow(
-                        "5. 模型首字等待 TTFT (上传 + 排队 + Reasoning 思考)",
-                        ms: turn.ttftMs ?? 0,
-                        total: turn.totalWallMs,
-                        color: .red,
-                        note: turn.ttftMs == nil ? "等待中…" : "最大的耗时来源（思考链/大图编码）"
-                    )
-                    stageRow(
-                        "6. 模型流式 Token 生成 (首字 → JSON 闭合)",
-                        ms: turn.streamGenerationMs ?? 0,
-                        total: turn.totalWallMs,
-                        color: .pink,
-                        note: "\(turn.deltaChunkCount) 个流式分片，\(turn.rawStreamingOutput.count) 字符"
-                    )
-                    stageRow(
-                        "7. 动作协议解析与校验",
-                        ms: turn.parseMs ?? 0,
-                        total: turn.totalWallMs,
-                        color: .teal,
-                        note: "AgentTurnPlan JSON 解码"
-                    )
-                    stageRow(
-                        "8. 本地桌面动作执行 (Actuator 总计)",
-                        ms: turn.actuationTotalMs,
-                        total: turn.totalWallMs,
-                        color: .green,
-                        note: "\(turn.stepTraces.count) 步已执行"
-                    )
+                    stageRow("2. 主屏最新帧抓取与 JPEG 编码", ms: turn.frameCaptureEncodeMs, total: turn.totalWallMs, color: .blue, note: turn.currentFrameInfo)
+                    stageRow("3. AX 树 + OCR 感知快照", ms: turn.axSnapshotMs, total: turn.totalWallMs, color: .purple, note: "\(turn.axElementCount) 项" + (turn.axPrewarmed ? " (命中预采样)" : ""))
+                    stageRow("4. Prompt 与上下文组装", ms: turn.promptBuildMs, total: turn.totalWallMs, color: .cyan, note: "\(turn.turnPrompt.count) 字符 (增量=\(turn.isIncremental ? "是" : "否"))")
+                    stageRow("5. 模型首字等待 TTFT", ms: turn.ttftMs ?? 0, total: turn.totalWallMs, color: .red, note: turn.ttftMs == nil ? "等待中…" : "上传 + 排队 + Reasoning")
+                    stageRow("6. 模型流式 Token / Tool 生成", ms: turn.streamGenerationMs ?? 0, total: turn.totalWallMs, color: .pink, note: "\(turn.deltaChunkCount) 分片 · \(turn.rawStreamingOutput.count) 字符")
+                    stageRow("7. 协议解析与参数校验", ms: turn.parseMs ?? 0, total: turn.totalWallMs, color: .teal, note: turn.protocolMode)
+                    stageRow("8. 本地动作 / 工具执行总计", ms: turn.actuationTotalMs, total: turn.totalWallMs, color: .green, note: "\(turn.stepTraces.count) 步已执行")
                     if turn.postActionWaitMs > 0 {
-                        stageRow(
-                            "9. 动作后主屏新帧确认等待",
-                            ms: turn.postActionWaitMs,
-                            total: turn.totalWallMs,
-                            color: .mint,
-                            note: "等待目标应用渲染新画面"
-                        )
+                        stageRow("9. 动作后主屏新帧确认等待", ms: turn.postActionWaitMs, total: turn.totalWallMs, color: .mint, note: "等待目标应用渲染")
                     }
                 }
                 .padding(12)
                 .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
 
-                // Per-Step Execution Breakdown
+                // Context Causality Snapshot
+                if (turn.lastActionOutcomeSnapshot?.isEmpty == false) || !turn.forbiddenDeadSnapshot.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("本轮决策上下文因果摘要")
+                            .font(.subheadline.weight(.semibold))
+                        if let outcome = turn.lastActionOutcomeSnapshot, !outcome.isEmpty {
+                            Text("上轮结果：\(outcome)")
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
+                        if !turn.forbiddenDeadSnapshot.isEmpty {
+                            Text("已封锁死动作：\(turn.forbiddenDeadSnapshot.joined(separator: " | "))")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.orange)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(12)
+                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                // Per-Step Execution Breakdown (Full Output + stdout/stderr!)
                 if !turn.stepTraces.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("本轮执行动作明细")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("本轮执行动作与工具反馈明细")
                             .font(.subheadline.weight(.semibold))
                         ForEach(turn.stepTraces) { step in
-                            HStack {
-                                Text("Step \(step.index)")
-                                    .font(.caption.monospacedDigit().weight(.bold))
-                                    .frame(width: 52, alignment: .leading)
-                                Text(step.summary)
-                                    .font(.callout)
-                                Text(step.safetyDecision)
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.teal.opacity(0.18), in: Capsule())
-                                Spacer()
-                                if let d = step.durationMs {
-                                    Text(String(format: "%.1f ms", d))
-                                        .font(.caption.monospacedDigit())
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Text("Step \(step.index)")
+                                        .font(.caption.monospacedDigit().weight(.bold))
+                                    Text(step.summary)
+                                        .font(.callout.weight(.medium))
+                                        .textSelection(.enabled)
+                                    chip(step.safetyDecision, tint: step.safetyDecision == "拒绝" ? .red : (step.safetyDecision == "已确认放行" ? .orange : .teal))
+                                    if let code = step.exitCode {
+                                        chip("exit \(code)", tint: code == 0 ? .green : .red)
+                                    }
+                                    Spacer()
+                                    if let d = step.durationMs {
+                                        Text(String(format: "%.1f ms", d))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
-                                Text(step.result)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                if let reason = step.safetyReason, !reason.isEmpty {
+                                    Text("安全说明：\(reason)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
+                                if step.stdoutText != nil || step.stderrText != nil {
+                                    if let out = step.stdoutText, !out.isEmpty {
+                                        codeBlockSection(title: "stdout", content: out, maxHeight: 160)
+                                    }
+                                    if let err = step.stderrText, !err.isEmpty {
+                                        codeBlockSection(title: "stderr", content: err, maxHeight: 180)
+                                    }
+                                } else {
+                                    Text(step.result)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
                             }
-                            Divider()
+                            .padding(8)
+                            .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
                     .padding(12)
@@ -395,7 +435,7 @@ struct DebugPanelView: View {
             HStack(spacing: 16) {
                 legendDot("本地感知/组装", .blue, ms: perception, sum: sum)
                 legendDot("模型首字 TTFT", .red, ms: ttft, sum: sum)
-                legendDot("流式 Token 生成", .pink, ms: stream, sum: sum)
+                legendDot("流式 Token/Tool", .pink, ms: stream, sum: sum)
                 legendDot("本地执行与核验", .green, ms: act, sum: sum)
             }
         }
@@ -437,7 +477,15 @@ struct DebugPanelView: View {
     private func modelInputView(for turn: TurnTrace) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // Visual Thumbnails actually uploaded to the model
+                HStack(spacing: 6) {
+                    chip("协议: \(turn.protocolMode)", tint: .teal)
+                    chip("工具数: \(turn.toolSchemaCount)", tint: .cyan)
+                    chip("历史记忆: \(turn.historyTurnCount) 轮" + (turn.historyHasThumbnail ? " (含上一轮缩略图)" : ""), tint: .blue)
+                    if let u = turn.usage {
+                        chip("Prompt Tokens: \(u.promptTokens) / Cache Hit: \(u.cacheHitTokens)", tint: .indigo)
+                    }
+                }
+
                 HStack(alignment: .top, spacing: 16) {
                     if let curData = turn.currentFrameJPEG, let nsImg = NSImage(data: curData) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -446,7 +494,7 @@ struct DebugPanelView: View {
                             Image(nsImage: nsImg)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
-                                .frame(maxHeight: 210)
+                                .frame(maxHeight: 220)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.secondary.opacity(0.3)))
                         }
@@ -463,7 +511,7 @@ struct DebugPanelView: View {
                             Image(nsImage: refImg)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
-                                .frame(maxHeight: 210)
+                                .frame(maxHeight: 220)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.secondary.opacity(0.3)))
                         }
@@ -471,7 +519,7 @@ struct DebugPanelView: View {
                 }
 
                 codeBlockSection(
-                    title: "Turn Prompt（时间线 + AX @ref 控件快照，共 \(turn.turnPrompt.count) 字符）",
+                    title: "Turn Prompt（共 \(turn.turnPrompt.count) 字符）",
                     content: turn.turnPrompt
                 )
 
@@ -489,11 +537,25 @@ struct DebugPanelView: View {
         }
     }
 
-    // MARK: - Tab 3: Exact Model Output (Live Streaming Raw + Parsed Plan)
+    // MARK: - Tab 3: Exact Model Output (Tool Calls + Reasoning + Retry Diff + Raw)
 
     private func modelOutputView(for turn: TurnTrace) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if !turn.toolCalls.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("结构化工具调用 (\(turn.toolCalls.count))")
+                            .font(.subheadline.weight(.semibold))
+                        ForEach(turn.toolCalls) { tc in
+                            codeBlockSection(
+                                title: "\(tc.name)  ·  id=\(tc.id)",
+                                content: tc.prettyArguments,
+                                maxHeight: 260
+                            )
+                        }
+                    }
+                }
+
                 if !turn.parsedPlanText.isEmpty {
                     codeBlockSection(
                         title: "解析后的动作计划 (Parsed AgentTurnPlan)",
@@ -501,8 +563,24 @@ struct DebugPanelView: View {
                     )
                 }
 
+                if !turn.reasoningOutput.isEmpty {
+                    codeBlockSection(
+                        title: "模型思考链 (Reasoning Content · \(turn.reasoningOutput.count) 字符)",
+                        content: turn.reasoningOutput,
+                        maxHeight: 220
+                    )
+                }
+
+                if let firstRaw = turn.firstAttemptRawOutput, !firstRaw.isEmpty {
+                    codeBlockSection(
+                        title: "重试前被拒绝的首轮输出 (\(turn.retryReason ?? "format retry"))",
+                        content: firstRaw,
+                        maxHeight: 180
+                    )
+                }
+
                 codeBlockSection(
-                    title: "模型原始流式返回 (Raw Output · \(turn.deltaChunkCount) chunks · \(turn.rawStreamingOutput.count) 字符)",
+                    title: "原始流式返回 / 历史摘要 (Raw Output · \(turn.deltaChunkCount) chunks · \(turn.rawStreamingOutput.count) 字符)",
                     content: turn.rawStreamingOutput.isEmpty ? "(等待模型输出中…)" : turn.rawStreamingOutput
                 )
             }
@@ -510,26 +588,61 @@ struct DebugPanelView: View {
         }
     }
 
-    // MARK: - Tab 4: Chronological Event Log
+    // MARK: - Tab 4: Chronological Event Log (Filterable + Searchable)
+
+    private var filteredEvents: [DebugEventEntry] {
+        let query = traceStore.eventSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return traceStore.events.reversed().filter { ev in
+            let matchesCategory: Bool
+            switch traceStore.eventCategoryFilter {
+            case "ALL": matchesCategory = true
+            case "MODEL": matchesCategory = ev.category.hasPrefix("MODEL") || ev.category.hasPrefix("TURN")
+            case "RETRY": matchesCategory = ev.category.contains("RETRY") || ev.category.contains("FALLBACK")
+            case "GUARD": matchesCategory = ev.category.contains("GUARD") || ev.category.contains("SAFETY") || ev.category.contains("LOOP")
+            default: matchesCategory = ev.category.localizedCaseInsensitiveContains(traceStore.eventCategoryFilter)
+            }
+            guard matchesCategory else { return false }
+            if query.isEmpty { return true }
+            return ev.category.lowercased().contains(query) || ev.detail.lowercased().contains(query)
+        }
+    }
 
     private var eventLogView: some View {
-        List(traceStore.events.reversed()) { ev in
-            HStack(alignment: .top, spacing: 10) {
-                Text(String(format: "+%8.1f ms", ev.relativeMs))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 95, alignment: .trailing)
-                Text(ev.category)
-                    .font(.caption.weight(.bold))
-                    .frame(width: 100, alignment: .leading)
-                Text(ev.detail)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("搜索事件分类或内容…", text: $traceStore.eventSearchText)
+                    .textFieldStyle(.roundedBorder)
+                ForEach(["ALL", "MODEL", "ACTUATOR", "GUARD", "RETRY", "ERROR"], id: \.self) { cat in
+                    Button(cat) {
+                        traceStore.eventCategoryFilter = cat
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(traceStore.eventCategoryFilter == cat ? .accentColor : .gray.opacity(0.35))
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+
+            List(filteredEvents) { ev in
+                HStack(alignment: .top, spacing: 10) {
+                    Text(String(format: "+%8.1f ms", ev.relativeMs))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 95, alignment: .trailing)
+                    Text(ev.category)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(colorForCategory(ev.category))
+                        .frame(width: 112, alignment: .leading)
+                    Text(ev.detail)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                }
             }
         }
     }
 
-    private func codeBlockSection(title: String, content: String) -> some View {
+    private func codeBlockSection(title: String, content: String, maxHeight: CGFloat? = nil) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title)
@@ -541,14 +654,41 @@ struct DebugPanelView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
             }
-            Text(content)
-                .font(.system(size: 12, design: .monospaced))
+            let textView = Text(content)
+                .font(.system(size: 11.5, design: .monospaced))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.secondary.opacity(0.25)))
+            Group {
+                if let maxHeight {
+                    ScrollView {
+                        textView
+                    }
+                    .frame(maxHeight: maxHeight)
+                } else {
+                    textView
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.secondary.opacity(0.25)))
         }
+    }
+
+    private func chip(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.18), in: Capsule())
+            .foregroundStyle(tint)
+            .lineLimit(1)
+    }
+
+    private func formatCompact(_ n: Int) -> String {
+        if n >= 1000 {
+            return String(format: "%.1fk", Double(n) / 1000.0)
+        }
+        return "\(n)"
     }
 
     private func copyToPasteboard(_ text: String, toast: String) {
@@ -573,5 +713,13 @@ struct DebugPanelView: View {
         case .interrupted: return .yellow
         case .failed: return .red
         }
+    }
+
+    private func colorForCategory(_ category: String) -> Color {
+        if category.contains("ERROR") || category.contains("DENY") { return .red }
+        if category.contains("LOOP") || category.contains("GUARD") || category.contains("RETRY") { return .orange }
+        if category.contains("MODEL") { return .blue }
+        if category.contains("ACTUATOR") { return .green }
+        return .primary
     }
 }

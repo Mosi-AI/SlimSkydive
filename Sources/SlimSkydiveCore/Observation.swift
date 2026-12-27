@@ -432,6 +432,7 @@ public enum SceneGraphGeometry {
         var interiorCount = 0
         var occupiedCells = Set<Int>()
         var occupiedBodyCells = Set<Int>()
+        var occupiedRows = Set<Int>()
         let cornerMaxX = wb.x + min(90, wb.width * 14 / 100)
         let cornerMaxY = wb.y + min(44, wb.height * 7 / 100)
         var minNonCornerX = Int.max
@@ -487,6 +488,7 @@ public enum SceneGraphGeometry {
             let row = min(5, max(0, (c.y - iy) * 6 / ih))
             let cellID = row * 8 + col
             occupiedCells.insert(cellID)
+            occupiedRows.insert(row)
             if row >= 1 {
                 occupiedBodyCells.insert(cellID)
             }
@@ -503,8 +505,10 @@ public enum SceneGraphGeometry {
         if interiorCount < minControls || occupiedCells.count < minCells {
             return .sparseInterior
         }
-        // Sizable window whose AX nodes cluster strictly in the top 1/6 header strip while the main 5/6 viewport body is unpopulated
-        if wb.height >= 240 && occupiedBodyCells.count < 2 {
+        // Sizable window or tall popup whose AX nodes cluster strictly in the top 1/6 header strip
+        // OR collapse onto a single horizontal row (e.g. a tall custom dropdown exposing only one color-swatch row
+        // while 80%+ of its vertical body is unindexed) -> require Vision OCR + custom-canvas hover settle.
+        if wb.height >= 240 && (occupiedBodyCells.count < 2 || occupiedRows.count < 2) {
             return .sparseInterior
         }
         // Sizable hybrid window where:
@@ -542,6 +546,73 @@ public enum SceneGraphGeometry {
             }
         }
         return .rich
+    }
+
+    /// Identifies the largest contiguous vertical band inside `windowBox`'s interior that contains ZERO indexed AX controls.
+    /// Returns `(minY, maxY)` when that unindexed band spans at least `minGapPercent` (default 35%) of the interior height
+    /// on a sizable window (`areaRatio >= 0.22`), enabling opportunistic promotion of standalone leaf `AXStaticText` tiles
+    /// (e.g. React/Vue delegated-`onClick` `<div>` grids, boards, calendars, or cards) without cluttering normal documents.
+    public static func largestUnindexedVerticalBand(
+        controlBoxes: [NormalizedRect],
+        windowBox: NormalizedRect?,
+        minGapPercent: Int = 35
+    ) -> (minY: Int, maxY: Int)? {
+        let wb: NormalizedRect
+        if let candidate = windowBox, candidate.width >= 360, candidate.height >= 280 {
+            wb = candidate
+        } else {
+            return nil
+        }
+        let areaRatio = Double(wb.width * wb.height) / 1_000_000.0
+        guard areaRatio >= 0.22 else { return nil }
+
+        let padX = max(8, wb.width * 3 / 100)
+        let padTop = max(12, wb.height * 6 / 100)
+        let padBottom = max(6, wb.height * 2 / 100)
+        let ix = wb.x + padX
+        let iy = wb.y + padTop
+        let iw = max(20, wb.width - padX * 2)
+        let ih = max(20, wb.height - padTop - padBottom)
+        let centralMinX = ix + (iw * 15) / 100
+        let centralMaxX = ix + (iw * 85) / 100
+
+        var centralYIntervals: [(minY: Int, maxY: Int)] = []
+        centralYIntervals.reserveCapacity(controlBoxes.count)
+        for box in controlBoxes {
+            let c = box.center
+            guard c.x >= ix, c.x <= ix + iw, c.y >= iy, c.y <= iy + ih else { continue }
+            let overlapsCentralX = min(box.x + box.width, centralMaxX) > max(box.x, centralMinX)
+            guard overlapsCentralX else { continue }
+            let clampedMinY = max(iy, box.y)
+            let clampedMaxY = min(iy + ih, box.y + box.height)
+            if clampedMaxY >= clampedMinY {
+                centralYIntervals.append((clampedMinY, clampedMaxY))
+            }
+        }
+
+        let sortedY = centralYIntervals.sorted { $0.minY < $1.minY }
+        var bestMinY = iy
+        var bestMaxY = iy
+        var coveredEnd = iy
+        for iv in sortedY {
+            if iv.minY > coveredEnd {
+                if (iv.minY - coveredEnd) > (bestMaxY - bestMinY) {
+                    bestMinY = coveredEnd
+                    bestMaxY = iv.minY
+                }
+            }
+            if iv.maxY > coveredEnd {
+                coveredEnd = iv.maxY
+            }
+        }
+        if (iy + ih) > coveredEnd && ((iy + ih) - coveredEnd) > (bestMaxY - bestMinY) {
+            bestMinY = coveredEnd
+            bestMaxY = iy + ih
+        }
+        guard (bestMaxY - bestMinY) * 100 >= ih * minGapPercent else {
+            return nil
+        }
+        return (bestMinY, bestMaxY)
     }
 
     /// Semantic specificity rank of a UI node role (concrete interactive controls > row/treeitem > cell > text > generic wrapper group).

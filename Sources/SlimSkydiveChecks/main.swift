@@ -3377,6 +3377,719 @@ func runChecks() async throws {
             blockedBeforeCycle && allowedAfterDynamicCycle
         )
 
+        // [B2-SAFETY] Workspace write & command SafetyPolicy (traversal, system paths, credentials, symlink escape, guideOnly, confirm rules)
+        let tmpRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("slimskydive-b2-check-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+        let existingFile = tmpRoot.appendingPathComponent("exists.py")
+        try? Data("print(1)\n".utf8).write(to: existingFile)
+        let newFile = tmpRoot.appendingPathComponent("lighthouse.py")
+        let escapeLink = tmpRoot.appendingPathComponent("etc_link")
+        try? FileManager.default.createSymbolicLink(atPath: escapeLink.path, withDestinationPath: "/etc")
+        let symlinkTarget = escapeLink.appendingPathComponent("hosts").path
+        let b2SafetyOK = SafetyPolicy.workspaceWriteDenialReason(for: "../escape.py") != nil
+            && SafetyPolicy.workspaceWriteDenialReason(for: "/etc/passwd") != nil
+            && SafetyPolicy.workspaceWriteDenialReason(for: "/System/Library/test") != nil
+            && SafetyPolicy.workspaceWriteDenialReason(for: "~/.ssh/authorized_keys") != nil
+            && SafetyPolicy.workspaceWriteDenialReason(for: "/tmp/.env.production") != nil
+            && SafetyPolicy.workspaceWriteDenialReason(for: symlinkTarget) != nil
+            && SafetyPolicy.workspaceWriteDenialReason(for: newFile.path) == nil
+            && SafetyPolicy.commandDenialReason(for: "rm -rf /") != nil
+            && SafetyPolicy.commandDenialReason(for: "python3 lighthouse.py") == nil
+            && SafetyPolicy.evaluate(step: .writeFile(path: newFile.path, content: "ok", overwrite: true), context: nil, mode: .guideOnly).isDenied
+            && SafetyPolicy.evaluate(step: .runCommand(command: "ls", cwd: nil, timeoutMs: 5000), context: nil, mode: .guideOnly).isDenied
+            && SafetyPolicy.evaluate(step: .writeFile(path: newFile.path, content: "ok", overwrite: true), context: nil, mode: .copilot) == .allow
+            && {
+                if case .confirm = SafetyPolicy.evaluate(step: .writeFile(path: existingFile.path, content: "ok", overwrite: true), context: nil, mode: .copilot) {
+                    return true
+                }
+                return false
+            }()
+            && {
+                if case .confirm = SafetyPolicy.evaluate(step: .runCommand(command: "blender --version", cwd: nil, timeoutMs: 5000), context: nil, mode: .copilot) {
+                    return true
+                }
+                return false
+            }()
+            && SafetyPolicy.evaluate(
+                step: .writeFile(path: newFile.path, content: String(repeating: "a", count: SafetyPolicy.maxWorkspaceWriteBytes + 1), overwrite: true),
+                context: nil,
+                mode: .copilot
+            ).isDenied
+        check(
+            "[B2-SAFETY] SafetyPolicy blocks traversal/system/credential/symlink/oversized writes and catastrophic commands, denies workspace tools in guideOnly, allows new file writes, and confirms overwrites & run_command in copilot",
+            b2SafetyOK
+        )
+
+        // [B2-TOOLS] ToolRegistry schemas, explicit `status` contract on direct desktop actions, follow-up `.acting`, and plain-text history summary
+        let toolDefs = ToolRegistry.openAIToolsJSONObjects()
+        let toolNames = Set(toolDefs.compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+        let directActionNames: Set<String> = ["click", "type", "hotkey", "invoke_menu", "scroll", "drag", "move", "open_app", "open_url"]
+        let allRequireStatus = toolDefs.filter {
+            guard let fn = $0["function"] as? [String: Any], let name = fn["name"] as? String else { return false }
+            return directActionNames.contains(name)
+        }.allSatisfy {
+            let req = ((($0["function"] as? [String: Any])?["parameters"] as? [String: Any])?["required"] as? [String]) ?? []
+            return req.contains("status")
+        }
+        let oneShotClickPlan = try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "c1", name: "click", argumentsJSON: #"{"ref":"5","status":"completed"}"#)]
+        )
+        let omittedStatusClickPlan = try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "c2", name: "hotkey", argumentsJSON: #"{"key":"escape"}"#)]
+        )
+        let writeCall = ToolRegistry.RawToolCall(id: "c3", name: "write_file", argumentsJSON: #"{"path":"/tmp/lighthouse.py","content":"import bpy\n"}"#)
+        let writePlan = try? ToolRegistry.buildTurnPlan(from: [writeCall])
+        let cmdPlan = try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "c4", name: "run_command", argumentsJSON: #"{"command":"blender --version"}"#)]
+        )
+        let histSummary = writePlan.map { ToolRegistry.formatHistorySummary(for: $0, toolCalls: [writeCall]) } ?? ""
+        check(
+            "[B2-TOOLS] ToolRegistry requires status on all 9 direct desktop actions, respects .completed fallback, forces .acting for write_file/run_command, and emits plain-text history summary without pseudo-JSON tool_calls",
+            toolNames.contains("write_file")
+                && toolNames.contains("run_command")
+                && allRequireStatus
+                && oneShotClickPlan?.status == .completed
+                && omittedStatusClickPlan?.status == .completed
+                && omittedStatusClickPlan?.steps.first?.summary == "按键 escape"
+                && writePlan?.status == .acting
+                && cmdPlan?.status == .acting
+                && histSummary.contains("write_file(path=/tmp/lighthouse.py")
+                && !histSummary.contains("\"tool_calls\"")
+        )
+
+        // [B2-PARSE] AgentTurnPlan.parse rejects pseudo-JSON `tool_calls` and empty `status=acting`
+        let rejectedToolCalls = (try? AgentTurnPlan.parse(#"{"tool_calls":[{"name":"click"}],"status":"acting","narration":"x"}"#)) == nil
+        let rejectedEmptyActing = (try? AgentTurnPlan.parse(#"{"steps":[],"status":"acting","narration":"继续","annotations":[]}"#)) == nil
+        let wfSig1 = AgentStep.writeFile(path: "/tmp/a.py", content: "v=1", overwrite: true).semanticLoopSignature(in: nil)
+        let wfSig2 = AgentStep.writeFile(path: "/tmp/a.py", content: "v=2", overwrite: true).semanticLoopSignature(in: nil)
+        check(
+            "[B2-PARSE] AgentTurnPlan.parse rejects pseudo-JSON tool_calls and empty acting plans; write_file loop signature tracks content hash so bugfix rewrites are never falsely blocked",
+            rejectedToolCalls && rejectedEmptyActing && wfSig1 != wfSig2
+        )
+
+        // [FIX1-LOOP] Repeated [escape, click(420,300), shift+f4] batch trips LOOP_GUARD on the 3rd attempt + StreamingJSON helper checks
+        var blenderLoopSM = TurnStateMachine()
+        _ = blenderLoopSM.commitGoal("在 Blender 里搭一座灯塔", isSpoken: false)
+        let blenderBatch: [AgentStep] = [
+            .hotkey(key: "escape", modifiers: []),
+            .click(ref: nil, x: 420, y: 300, button: .left, count: 1, modifiers: []),
+            .hotkey(key: "f4", modifiers: [.shift]),
+        ]
+        let blenderSigs = blenderBatch.map { $0.semanticLoopSignature(in: nil) }
+        _ = blenderLoopSM.recordExecutedBatch(steps: blenderBatch, semanticSignatures: blenderSigs, hadMaterialVisualChange: true)
+        let secondAllowed = !blenderLoopSM.evaluateLoopGuard(steps: blenderBatch, semanticSignatures: blenderSigs, isRepeatableNavigationOnly: false).shouldTrip
+        _ = blenderLoopSM.recordExecutedBatch(steps: blenderBatch, semanticSignatures: blenderSigs, hadMaterialVisualChange: true)
+        let thirdBlocked = blenderLoopSM.evaluateLoopGuard(steps: blenderBatch, semanticSignatures: blenderSigs, isRepeatableNavigationOnly: false).shouldTrip
+        var tracker = StreamingJSON.ObjectBalanceTracker()
+        let closedOnlyOnFinalBrace = !tracker.feed(#"{"narration":"a}b","steps":["#)
+            && !tracker.feed(#"{"action":"click","x":1,"y":2}]"#)
+            && tracker.feed("}")
+        let topPreview = StreamingJSON.topLevelStringPreview(forKey: "narration", in: #"{"steps":[{"narration":"nested"}],"narration":"正在写入脚本"#)
+        check(
+            "[FIX1-LOOP] Blender Turn #9-#19 regression trips LOOP_GUARD unconditionally on 3rd identical batch; StreamingJSON ignores braces in strings and nested keys",
+            secondAllowed && thirdBlocked && closedOnlyOnFinalBrace && topPreview == "正在写入脚本"
+        )
+
+        // [B2-RETRY] Truncated/rejected native-tool turns retain native tool calling instructions; stale no-change hints clear cleanly
+        let baseReq = PlannerRequest(
+            provider: .deepSeek,
+            model: "deepseek-flash",
+            effort: .low,
+            systemInstruction: "sys",
+            turnPrompt: "goal",
+            isIncrementalTurn: true
+        )
+        let retryReq = baseReq.retryRequest(useNativeTools: true)
+        var hintTimeline = ConversationTimeline()
+        hintTimeline.record("user", "搭建灯塔")
+        hintTimeline.record("executed", "写入文件 lighthouse.py")
+        hintTimeline.record("system_hint", "Observation: Previous action produced NO visual change on the Primary Display.")
+        hintTimeline.removeSystemHints(containing: "produced NO visual change")
+        check(
+            "[B2-RETRY] Native-tool retry resets effort=.none, disables incremental chaining, guides concise/split scripts, and removeSystemHints drops only stale no-change diagnostics",
+            retryReq.effort == .none
+                && !retryReq.isIncrementalTurn
+                && retryReq.turnPrompt.contains("native tool calls")
+                && retryReq.turnPrompt.contains("truncated")
+                && hintTimeline.entries.count == 2
+                && !hintTimeline.entries.contains(where: { $0.role == "system_hint" })
+        )
+
+        // [V3-EDIT-LOOP] edit_file SafetyPolicy/ToolRegistry contracts + identifier-numbered run_command loop normalization
+        let editSchemaPresent = toolNames.contains("edit_file")
+        let editCall = ToolRegistry.RawToolCall(
+            id: "e1",
+            name: "edit_file",
+            argumentsJSON: #"{"path":"/tmp/lighthouse.py","target":"old","replacement":"new"}"#
+        )
+        let editPlan = try? ToolRegistry.buildTurnPlan(from: [editCall])
+        let emptyTargetRejected = (try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "e2", name: "edit_file", argumentsJSON: #"{"path":"/tmp/a.py","target":"","replacement":"new"}"#)]
+        )) == nil
+        let editSafetyOK = SafetyPolicy.evaluate(step: .editFile(path: "/etc/hosts", target: "a", replacement: "b"), context: nil, mode: .copilot).isDenied
+            && SafetyPolicy.evaluate(step: .editFile(path: "../escape.py", target: "a", replacement: "b"), context: nil, mode: .copilot).isDenied
+            && SafetyPolicy.evaluate(step: .editFile(path: symlinkTarget, target: "a", replacement: "b"), context: nil, mode: .copilot).isDenied
+            && SafetyPolicy.evaluate(step: .editFile(path: existingFile.path, target: "1", replacement: "2"), context: nil, mode: .guideOnly).isDenied
+            && SafetyPolicy.evaluate(
+                step: .editFile(path: existingFile.path, target: "1", replacement: String(repeating: "x", count: SafetyPolicy.maxWorkspaceWriteBytes + 1)),
+                context: nil,
+                mode: .copilot
+            ).isDenied
+            && {
+                if case .confirm = SafetyPolicy.evaluate(step: .editFile(path: existingFile.path, target: "1", replacement: "2"), context: nil, mode: .copilot) {
+                    return true
+                }
+                return false
+            }()
+        let probe8 = AgentStep.runCommand(command: "Blender --background --python /tmp/probe8.py", cwd: "/tmp", timeoutMs: 15000)
+        let probe9 = AgentStep.runCommand(command: "Blender --background --python /tmp/probe9.py", cwd: "/tmp", timeoutMs: 15000)
+        let probe10 = AgentStep.runCommand(command: "Blender --background --python /tmp/probe10.py", cwd: "/tmp", timeoutMs: 15000)
+        let sed1 = AgentStep.runCommand(command: "sed -n '1,100p' lighthouse.py", cwd: "/tmp", timeoutMs: 5000)
+        let sed2 = AgentStep.runCommand(command: "sed -n '101,200p' lighthouse.py", cwd: "/tmp", timeoutMs: 5000)
+        var probeLoopSM = TurnStateMachine()
+        _ = probeLoopSM.commitGoal("debug lighthouse", isSpoken: false)
+        _ = probeLoopSM.recordExecutedBatch(steps: [probe8], semanticSignatures: [probe8.semanticLoopSignature(in: nil)], hadMaterialVisualChange: true)
+        _ = probeLoopSM.recordExecutedBatch(steps: [probe9], semanticSignatures: [probe9.semanticLoopSignature(in: nil)], hadMaterialVisualChange: true)
+        let probe10Blocked = probeLoopSM.evaluateLoopGuard(steps: [probe10], semanticSignatures: [probe10.semanticLoopSignature(in: nil)], isRepeatableNavigationOnly: false).shouldTrip
+        check(
+            "[V3-EDIT-LOOP] edit_file enforces SafetyPolicy & non-empty target + forces .acting; numbered probe scripts collide for LOOP_GUARD while distinct sed line ranges stay distinct",
+            editSchemaPresent
+                && editPlan?.status == .acting
+                && editPlan?.steps.first == .editFile(path: "/tmp/lighthouse.py", target: "old", replacement: "new")
+                && emptyTargetRejected
+                && editSafetyOK
+                && probe8.semanticLoopSignature(in: nil) == probe9.semanticLoopSignature(in: nil)
+                && sed1.semanticLoopSignature(in: nil) != sed2.semanticLoopSignature(in: nil)
+                && probe10Blocked
+        )
+
+        // [V4-APPEND-ONLY] read_file SafetyPolicy/ToolRegistry + append-only ToolInteractionHistoryItem + delta prompt contract
+        let readCall = ToolRegistry.RawToolCall(
+            id: "r1",
+            name: "read_file",
+            argumentsJSON: #"{"path":"/tmp/lighthouse.py","startLine":1,"endLine":120}"#
+        )
+        let readPlan = try? ToolRegistry.buildTurnPlan(from: [readCall])
+        let badRangeRejected = (try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "r2", name: "read_file", argumentsJSON: #"{"path":"/tmp/a.py","startLine":50,"endLine":10}"#)]
+        )) == nil
+        let readSafetyOK = SafetyPolicy.evaluate(step: .readFile(path: "~/.ssh/id_rsa", startLine: nil, endLine: nil), context: nil, mode: .copilot).isDenied
+            && SafetyPolicy.evaluate(step: .readFile(path: "/tmp/.env.local", startLine: nil, endLine: nil), context: nil, mode: .copilot).isDenied
+            && SafetyPolicy.evaluate(step: .readFile(path: "../secret.txt", startLine: nil, endLine: nil), context: nil, mode: .copilot).isDenied
+            && SafetyPolicy.evaluate(step: .readFile(path: existingFile.path, startLine: nil, endLine: nil), context: nil, mode: .guideOnly).isDenied
+            && SafetyPolicy.evaluate(step: .readFile(path: existingFile.path, startLine: nil, endLine: nil), context: nil, mode: .copilot) == .allow
+            && {
+                if case .confirm = SafetyPolicy.evaluate(step: .readFile(path: existingFile.path, startLine: nil, endLine: nil), context: nil, mode: .confirmEach) {
+                    return true
+                }
+                return false
+            }()
+        let bigContent = String(repeating: "x = 1\n", count: 300) // 1800 bytes > old 400B compact cutoff
+        let bigWriteItem = ToolInteractionHistoryItem(
+            id: "w1",
+            name: "write_file",
+            argumentsJSON: "{\"path\":\"/tmp/a.py\",\"content\":\"\(bigContent.replacingOccurrences(of: "\n", with: "\\n"))\"}",
+            result: String(repeating: "L", count: 5000)
+        )
+        let deltaPrompt = PromptBuilder.buildDeltaTurnPrompt(
+            turnNumber: 4,
+            maxTurns: 20,
+            goalUpdate: "补充雾效",
+            progressNote: "Consolidate remaining checks."
+        )
+        check(
+            "[V4-APPEND-ONLY] read_file enforces credential/guideOnly policies and range check; append-only history preserves full write_file content & 5000-char tool output; delta prompt omits duplicate timeline/goal sections",
+            toolNames.contains("read_file")
+                && readPlan?.status == .acting
+                && readPlan?.steps.first == .readFile(path: "/tmp/lighthouse.py", startLine: 1, endLine: 120)
+                && badRangeRejected
+                && readSafetyOK
+                && AgentStep.readFile(path: "/tmp/a.py", startLine: 1, endLine: 100).isReadOnlyObservationTool
+                && bigWriteItem.argumentsJSON.contains("x = 1")
+                && !bigWriteItem.argumentsJSON.contains("bytes to disk")
+                && bigWriteItem.result.count == 5000
+                && deltaPrompt.contains("[Turn 4/20]")
+                && deltaPrompt.contains("UPDATED GOAL")
+                && deltaPrompt.contains("PROGRESS NOTE")
+                && !deltaPrompt.contains("RECENT TIMELINE EVENTS")
+        )
+
+        // [V5-STAGNATION] Domain-agnostic causal runtime feedback for repeated blind-patch stdout and sequential probe runs
+        var stag = RuntimeStagnationTracker()
+        let firstPatchNote = stag.recordRunCommand(receipt: "exitCode=0 | stdout=patched")
+        let secondPatchNote = stag.recordRunCommand(receipt: "exitCode=0 | stdout=patched")
+        stag.recordFileMutation()
+        let afterMutationNote1 = stag.recordRunCommand(receipt: "exitCode=0 | stdout=a")
+        let afterMutationNote2 = stag.recordRunCommand(receipt: "exitCode=0 | stdout=b")
+        let afterMutationNote3 = stag.recordRunCommand(receipt: "exitCode=0 | stdout=c")
+        let afterMutationNote4 = stag.recordRunCommand(receipt: "exitCode=0 | stdout=d")
+        check(
+            "[V5-STAGNATION] RuntimeStagnationTracker flags 2nd identical short stdout and 4th consecutive shell command without file edit, resetting cleanly on write/edit",
+            firstPatchNote == nil
+                && secondPatchNote?.contains("Identical command output repeated 2 times") == true
+                && afterMutationNote1 == nil
+                && afterMutationNote2 == nil
+                && afterMutationNote3 == nil
+                && afterMutationNote4?.contains("4 consecutive shell commands") == true
+        )
+
+        // [V6-STAGED-REVIEW] Staged actor-critic phase transitions & typed ToolSurface (full -> verification -> verdictOnly)
+        let verifyTools = ToolRegistry.openAIToolsJSONObjects(toolSurface: .verification)
+        let verifyToolNames = Set(verifyTools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+        let verdictTools = ToolRegistry.openAIToolsJSONObjects(toolSurface: .verdictOnly)
+        let verdictToolNames = Set(verdictTools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+        let repairPlan = try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "rp1", name: "request_repair", argumentsJSON: #"{"defects":"1. Fix warning at line 42"}"#)]
+        )
+        var rev = StagedReviewCoordinator(maxRepairCycles: 2, builderMaxTurnsBeforeVerify: 4, repairMaxTurnsBeforeVerify: 3, verifyMaxTurns: 4)
+        rev.recordTurnCompleted(hasWorkspaceStep: false, hasFileMutation: false)
+        let guiUnchanged = rev.transitionToVerifyReason(stagnation: RuntimeStagnationTracker(), modelRequestedFinish: true) == nil
+        rev.recordTurnCompleted(hasWorkspaceStep: true, hasFileMutation: true)
+        let finishTriggersVerify = rev.transitionToVerifyReason(stagnation: RuntimeStagnationTracker(), modelRequestedFinish: true) != nil
+        rev.enterVerification()
+        let surface0 = rev.currentToolSurface
+        rev.recordTurnCompleted(hasWorkspaceStep: true, hasFileMutation: false)
+        rev.recordTurnCompleted(hasWorkspaceStep: true, hasFileMutation: false)
+        let surface2 = rev.currentToolSurface
+        let verifyPhaseOK = rev.phase == .verifying && rev.transitionToVerifyReason(stagnation: RuntimeStagnationTracker(), modelRequestedFinish: true) == nil
+        let r1 = rev.beginRepairCycle(defects: "defect 1")
+        let r2 = rev.beginRepairCycle(defects: "defect 2")
+        let r3 = rev.beginRepairCycle(defects: "defect 3")
+        let cmdBlockedInVerdict = (try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "c1", name: "run_command", argumentsJSON: #"{"command":"ls"}"#)],
+            allowedSurface: .verdictOnly
+        )) == nil
+        let editBlockedInVerify = (try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "c2", name: "edit_file", argumentsJSON: #"{"path":"/tmp/a.py","target":"x","replacement":"y"}"#)],
+            allowedSurface: .verification
+        )) == nil
+        let finishAllowedInVerdict = (try? ToolRegistry.buildTurnPlan(
+            from: [ToolRegistry.RawToolCall(id: "c3", name: "finish", argumentsJSON: #"{"summary":"ok"}"#)],
+            allowedSurface: .verdictOnly
+        ))?.status == .completed
+        let surfaceRetryPrompt = PlannerRequest(
+            provider: .deepSeek,
+            model: "deepseek-flash",
+            effort: .none,
+            systemInstruction: "sys",
+            turnPrompt: "verify",
+            toolSurface: .verdictOnly
+        ).retryRequest(useNativeTools: true, rejectionReason: "run_command disallowed in verdictOnly")
+        check(
+            "[V6-STAGED-REVIEW] Verification exposes 4 read-only critic tools, escalates to 2-tool verdictOnly after 2 inspection turns, bypasses GUI tasks, and caps repair cycles at maxRepairCycles",
+            verifyToolNames == ["read_file", "run_command", "request_repair", "finish"]
+                && verdictToolNames == ["request_repair", "finish"]
+                && surface0 == .verification
+                && surface2 == .verdictOnly
+                && repairPlan?.status == .acting
+                && repairPlan?.repairDefects == "1. Fix warning at line 42"
+                && guiUnchanged
+                && finishTriggersVerify
+                && verifyPhaseOK
+                && r1 && r2 && !r3
+                && cmdBlockedInVerdict && editBlockedInVerify && finishAllowedInVerdict
+                && surfaceRetryPrompt.turnPrompt.contains("run_command disallowed in verdictOnly")
+        )
+
+        // [VOICE-BG-GUARD] Continuous high-SNR speech with delayed ASR partials must never trip `.background` cutoff at 2.8s
+        var speechVB = VoiceBoundary()
+        _ = speechVB.input(rms: 0.002, seconds: 0.2)
+        let startedSpeech = speechVB.input(rms: 0.14, seconds: 0.05) == .onset
+        var stayedOpenDuringLoudSpeech = true
+        for step in 0..<80 { // 4.0 seconds of steady loud speech (`p75/p25 < 1.45`) with `stableFor == nil`
+            let rms = (step % 2 == 0) ? 0.12 : 0.16
+            if speechVB.input(rms: rms, seconds: 0.05, stableFor: nil, neuralSpeechActive: false) == .end {
+                stayedOpenDuringLoudSpeech = false
+                break
+            }
+        }
+        var humVB = VoiceBoundary()
+        _ = humVB.input(rms: 0.002, seconds: 0.2)
+        _ = humVB.input(rms: 0.018, seconds: 0.05)
+        var humCutOff = false
+        for _ in 0..<80 {
+            if humVB.input(rms: 0.018, seconds: 0.05, stableFor: nil, neuralSpeechActive: false) == .end {
+                humCutOff = humVB.reason == .background
+                break
+            }
+        }
+        check(
+            "[VOICE-BG-GUARD] VoiceBoundary keeps steady high-SNR continuous speech open past 2.8s while still rejecting low-level stationary hum as .background",
+            startedSpeech && stayedOpenDuringLoudSpeech && humCutOff
+        )
+
+        // [VOICE-STABLE-GUARD] Active loud speech must never trip `.stable` early-cutoff during batched ASR pauses
+        var stableSpeechVB = VoiceBoundary()
+        _ = stableSpeechVB.input(rms: 0.002, seconds: 0.2)
+        _ = stableSpeechVB.input(rms: 0.14, seconds: 0.05)
+        var stayedOpenOnStableLoud = true
+        for _ in 0..<40 {
+            if stableSpeechVB.input(rms: 0.14, seconds: 0.05, stableFor: 2.0, neuralSpeechActive: false) == .end {
+                stayedOpenOnStableLoud = false
+                break
+            }
+        }
+        var settledHumVB = VoiceBoundary()
+        _ = settledHumVB.input(rms: 0.002, seconds: 0.2)
+        _ = settledHumVB.input(rms: 0.018, seconds: 0.05)
+        var stableEndedLowHum = false
+        for _ in 0..<30 {
+            if settledHumVB.input(rms: 0.018, seconds: 0.05, stableFor: 1.8, neuralSpeechActive: false) == .end {
+                stableEndedLowHum = settledHumVB.reason == .stable
+                break
+            }
+        }
+        check(
+            "[VOICE-STABLE-GUARD] VoiceBoundary ignores .stable cutoff during continuous high-SNR speech while still ending low-level settled noise",
+            stayedOpenOnStableLoud && stableEndedLowHum
+        )
+
+        // [PRIMARY-EXITFS-DWELL] Exit-fullscreen relocation must wait for Space exit settle, reject transient mid-animation primary bounds,
+        // retry on secondary-monitor snap-back, and require uninterrupted dwell before declaring .ready (0ms fast-path if already primary).
+        var alreadyPrimary = RelocationStabilityState()
+        let immediateReady = alreadyPrimary.evaluate(nowMs: 0, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+
+        var exitFS = RelocationStabilityState()
+        exitFS.markExitedFullscreen(atMs: 0)
+        let waitBeforeSettleOff = exitFS.evaluate(nowMs: 120, boundsOnPrimaryAndVisible: false, posSettable: true, isFullScreen: false)
+        let waitBeforeSettleOn = exitFS.evaluate(nowMs: 380, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+        let moveAfterSettle = exitFS.evaluate(nowMs: 820, boundsOnPrimaryAndVisible: false, posSettable: true, isFullScreen: false)
+        exitFS.markMoved(atMs: 820)
+        let startDwell = exitFS.evaluate(nowMs: 950, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+        let bounceBackWait = exitFS.evaluate(nowMs: 1020, boundsOnPrimaryAndVisible: false, posSettable: true, isFullScreen: false)
+        let retryMove = exitFS.evaluate(nowMs: 1080, boundsOnPrimaryAndVisible: false, posSettable: true, isFullScreen: false)
+        exitFS.markMoved(atMs: 1080)
+        let dwellResetStart = exitFS.evaluate(nowMs: 1200, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+        let dwellStillShort = exitFS.evaluate(nowMs: 1600, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+        let dwellSatisfied = exitFS.evaluate(nowMs: 1660, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+
+        var normalMove = RelocationStabilityState()
+        let normalFirstMove = normalMove.evaluate(nowMs: 0, boundsOnPrimaryAndVisible: false, posSettable: true, isFullScreen: false)
+        normalMove.markMoved(atMs: 0)
+        let normalDwellStart = normalMove.evaluate(nowMs: 100, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+        let normalDwellDone = normalMove.evaluate(nowMs: 360, boundsOnPrimaryAndVisible: true, posSettable: true, isFullScreen: false)
+
+        check(
+            "[PRIMARY-EXITFS-DWELL] RelocationStabilityState keeps 0ms fast-path, waits 800ms after exitFS, retries on snap-back, and requires full dwell",
+            immediateReady == .ready
+                && waitBeforeSettleOff == .wait
+                && waitBeforeSettleOn == .wait
+                && moveAfterSettle == .requestMove
+                && startDwell == .wait
+                && bounceBackWait == .wait
+                && retryMove == .requestMove
+                && dwellResetStart == .wait
+                && dwellStillShort == .wait
+                && dwellSatisfied == .ready
+                && normalFirstMove == .requestMove
+                && normalDwellStart == .wait
+                && normalDwellDone == .ready
+        )
+
+        // [VOICE-MULTISENTENCE-THREAD] Natural breathing pauses during multi-sentence spoken prompts (including pendingGuardrail preemption)
+        // must append onto the open TaskThread instead of overwriting earlier sentences; completed/interrupted tasks still start fresh.
+        var msSM = TurnStateMachine()
+        _ = msSM.commitGoal("帮我在当前目录用 Blender 建一个低多边形灯塔。", isSpoken: true)
+        msSM.enterAwaitingConfirmation(stepSummary: "run_command")
+        _ = msSM.abortActiveTurn(clearQueue: true, closeThread: false, preserveForSpokenContinuation: true)
+        let ms2 = msSM.commitGoal("要有红白灯塔、暖黄光束和礁石小屋。", isSpoken: true)
+        msSM.enterPlanning(observationID: 1)
+        _ = msSM.abortActiveTurn(clearQueue: true, closeThread: false, preserveForSpokenContinuation: true)
+        let ms3 = msSM.commitGoal("保存脚本和 1280×720 渲染图，不要裁切塔顶。", isSpoken: true)
+        let allThreeKept = ms2.continuedClarification
+            && ms3.continuedClarification
+            && ms3.resolvedGoal.contains("灯塔。")
+            && ms3.resolvedGoal.contains("暖黄光束")
+            && ms3.resolvedGoal.contains("不要裁切塔顶")
+        _ = msSM.popQueuedFollowUpOrBecomeIdle(terminalStatus: .completed)
+        let afterDone = msSM.commitGoal("帮我打开 Chrome。", isSpoken: true)
+        let doneResetsCleanly = !afterDone.continuedClarification && afterDone.resolvedGoal == "帮我打开 Chrome。"
+        _ = msSM.abortActiveTurn(clearQueue: true, closeThread: true, preserveForSpokenContinuation: true)
+        let afterStop = msSM.commitGoal("帮我打开 VS Code。", isSpoken: true)
+        let stopResetsCleanly = !afterStop.continuedClarification && afterStop.resolvedGoal == "帮我打开 VS Code。"
+
+        let shortPunctEP = VoiceBoundary.recommendedQuietEndpointSeconds(
+            forPartial: "帮我打开Chrome。",
+            stableFor: 0.2,
+            activeSpeechSeconds: 2.0,
+            decoderFinalized: true,
+            fullDuplex: false
+        )
+        let longPunctEP = VoiceBoundary.recommendedQuietEndpointSeconds(
+            forPartial: "帮我在当前目录建一个低多边形海边灯塔。",
+            stableFor: 0.2,
+            activeSpeechSeconds: 7.5,
+            decoderFinalized: true,
+            fullDuplex: false
+        )
+        check(
+            "[VOICE-MULTISENTENCE-THREAD] Spoken preemption preserves multi-sentence TaskThread, resets cleanly on complete/stop, and widens punctuation pause on long dictation",
+            allThreeKept && doneResetsCleanly && stopResetsCleanly && shortPunctEP == 0.42 && longPunctEP == 0.65
+        )
+
+        // [GUI-ONLY-SURFACE] --gui-only exposes strictly GUI/observation/finish tools and rejects workspace/shell calls at parse time.
+        let guiOnlyDefs = ToolRegistry.openAIToolsJSONObjects(toolSurface: .guiOnly)
+        let guiOnlyNames = Set(guiOnlyDefs.compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+        let blockedWorkspace: Set<String> = ["read_file", "write_file", "edit_file", "run_command", "request_repair"]
+        let guiRejectsRunCmd: Bool = {
+            do {
+                _ = try ToolRegistry.buildTurnPlan(
+                    from: [ToolRegistry.RawToolCall(id: "g1", name: "run_command", argumentsJSON: #"{"command":"echo hi"}"#)],
+                    allowedSurface: .guiOnly
+                )
+                return false
+            } catch {
+                return true
+            }
+        }()
+        let guiAllowsClick: Bool = {
+            do {
+                let plan = try ToolRegistry.buildTurnPlan(
+                    from: [ToolRegistry.RawToolCall(id: "g2", name: "click", argumentsJSON: #"{"ref":"5","status":"acting"}"#)],
+                    allowedSurface: .guiOnly
+                )
+                return plan.steps.count == 1 && plan.status == .acting
+            } catch {
+                return false
+            }
+        }()
+        check(
+            "[GUI-ONLY-SURFACE] guiOnly tool surface removes all workspace/shell tools from schema and blocks them at parse time while keeping GUI actions working",
+            guiOnlyNames.isDisjoint(with: blockedWorkspace)
+                && guiOnlyNames.contains("click")
+                && guiOnlyNames.contains("zoom")
+                && guiOnlyNames.contains("observe")
+                && guiOnlyNames.contains("finish")
+                && guiRejectsRunCmd
+                && guiAllowsClick
+        )
+
+        // [MODAL-SINGLE-KEY-LOOP] Distinct modal confirmations (`X -> return`, `Add Plane -> return`, `30 -> return`)
+        // must not false-trip LOOP_GUARD, while repeated identical `(prev -> return)` transitions still trip cleanly.
+        var modalSM = TurnStateMachine()
+        _ = modalSM.commitGoal("在 3D 界面里依次执行三个不同的操作", isSpoken: false)
+        let keyX: [AgentStep] = [.hotkey(key: "x", modifiers: [])]
+        let keyRet: [AgentStep] = [.hotkey(key: "return", modifiers: [])]
+        let typeAdd: [AgentStep] = [.type(text: "Add Plane", ref: nil, x: nil, y: nil, clearFirst: false, submit: false)]
+        let typeScale: [AgentStep] = [.type(text: "30", ref: nil, x: nil, y: nil, clearFirst: false, submit: false)]
+        func rec(_ s: [AgentStep]) {
+            _ = modalSM.recordExecutedBatch(steps: s, semanticSignatures: s.map { $0.semanticLoopSignature(in: nil) }, hadMaterialVisualChange: true)
+        }
+        rec(keyX); rec(keyRet)
+        rec(typeAdd); rec(keyRet)
+        rec(typeScale)
+        let distinctReturnAllowed = !modalSM.evaluateLoopGuard(
+            steps: keyRet,
+            semanticSignatures: keyRet.map { $0.semanticLoopSignature(in: nil) },
+            isRepeatableNavigationOnly: false
+        ).shouldTrip
+        rec(keyRet)
+        rec(typeScale)
+        let repeatedPairBlocked = modalSM.evaluateLoopGuard(
+            steps: keyRet,
+            semanticSignatures: keyRet.map { $0.semanticLoopSignature(in: nil) },
+            isRepeatableNavigationOnly: false
+        ).shouldTrip
+        check(
+            "[MODAL-SINGLE-KEY-LOOP] Distinct modal confirmation keys pass while repeated (prev -> key) transitions still trip LOOP_GUARD",
+            distinctReturnAllowed && repeatedPairBlocked
+        )
+
+        // [OOB-COORD-GUARD] Normalized 0..1000 coordinates out of bounds (e.g. x=1140) are rejected at parse time instead of clicking off-window.
+        let oobClickRejected: Bool = {
+            do {
+                _ = try ToolRegistry.buildTurnPlan(
+                    from: [ToolRegistry.RawToolCall(id: "oob1", name: "click", argumentsJSON: #"{"x":1140,"y":300,"status":"acting"}"#)],
+                    allowedSurface: .guiOnly
+                )
+                return false
+            } catch {
+                return true
+            }
+        }()
+        let oobDragRejected: Bool = {
+            do {
+                _ = try ToolRegistry.buildTurnPlan(
+                    from: [ToolRegistry.RawToolCall(id: "oob2", name: "drag", argumentsJSON: #"{"x":100,"y":100,"toX":1200,"toY":200,"status":"acting"}"#)],
+                    allowedSurface: .guiOnly
+                )
+                return false
+            } catch {
+                return true
+            }
+        }()
+        let validBoundaryAllowed: Bool = {
+            do {
+                let p = try ToolRegistry.buildTurnPlan(
+                    from: [ToolRegistry.RawToolCall(id: "ok1", name: "click", argumentsJSON: #"{"x":1000,"y":0,"status":"acting"}"#)],
+                    allowedSurface: .guiOnly
+                )
+                return p.steps.count == 1
+            } catch {
+                return false
+            }
+        }()
+        check(
+            "[OOB-COORD-GUARD] Out-of-bounds normalized coordinates (>1000 or <0) are rejected cleanly at parse time while 0..1000 boundaries pass",
+            oobClickRejected && oobDragRejected && validBoundaryAllowed
+        )
+
+        // [DRAG-SPATIAL-LOOP-SIG] Distinct start/end drags with the same relative delta (e.g. moving 3 different Kanban cards one column right)
+        // must produce distinct semantic signatures and never falsely trip LOOP_GUARD, while repeating the same start->end drag still trips.
+        var dragSM = TurnStateMachine()
+        let dragCard1 = [AgentStep.drag(fromX: 520, fromY: 420, toX: 700, toY: 420)]
+        let dragCard2 = [AgentStep.drag(fromX: 700, fromY: 420, toX: 880, toY: 420)]
+        let dragCard3 = [AgentStep.drag(fromX: 700, fromY: 540, toX: 880, toY: 540)]
+        let sig1 = dragCard1.map { $0.semanticLoopSignature(in: nil) }
+        let sig2 = dragCard2.map { $0.semanticLoopSignature(in: nil) }
+        let sig3 = dragCard3.map { $0.semanticLoopSignature(in: nil) }
+        _ = dragSM.recordExecutedBatch(steps: dragCard1, semanticSignatures: sig1, hadMaterialVisualChange: true)
+        _ = dragSM.recordExecutedBatch(steps: dragCard2, semanticSignatures: sig2, hadMaterialVisualChange: true)
+        let distinctAllowed = !dragSM.evaluateLoopGuard(steps: dragCard3, semanticSignatures: sig3, isRepeatableNavigationOnly: false).shouldTrip
+        _ = dragSM.recordExecutedBatch(steps: dragCard3, semanticSignatures: sig3, hadMaterialVisualChange: false)
+        let sameDeadBlocked = dragSM.evaluateLoopGuard(steps: dragCard3, semanticSignatures: sig3, isRepeatableNavigationOnly: false).shouldTrip
+        check(
+            "[DRAG-SPATIAL-LOOP-SIG] Spatial drag signatures distinguish different items with identical deltas while blocking dead repeats",
+            sig1 != sig2 && sig2 != sig3 && distinctAllowed && sameDeadBlocked
+        )
+
+        // [MODAL-RETURN-TO-NEW-OP] Starting a fresh modal hotkey (`s`, `g`, `f3`) after confirming a prior command (`return`)
+        // across consecutive transforms (e.g. scale XY -> return -> scale Z) must not trip LOOP_GUARD.
+        var modalOpSM = TurnStateMachine()
+        let keyS: [AgentStep] = [.hotkey(key: "s", modifiers: [])]
+        let keyRetOp: [AgentStep] = [.hotkey(key: "return", modifiers: [])]
+        let typeScaleXY: [AgentStep] = [.type(text: "2.2", ref: nil, x: nil, y: nil, clearFirst: false, submit: false)]
+        for batch in [keyRetOp, keyS, typeScaleXY, keyRetOp] {
+            _ = modalOpSM.recordExecutedBatch(steps: batch, semanticSignatures: batch.map { $0.semanticLoopSignature(in: nil) }, hadMaterialVisualChange: true)
+        }
+        let nextScaleAllowed = !modalOpSM.evaluateLoopGuard(
+            steps: keyS,
+            semanticSignatures: keyS.map { $0.semanticLoopSignature(in: nil) },
+            isRepeatableNavigationOnly: false
+        ).shouldTrip
+        check(
+            "[MODAL-RETURN-TO-NEW-OP] Fresh modal hotkey after universal return confirmation passes LOOP_GUARD across consecutive transforms",
+            nextScaleAllowed
+        )
+
+        // [PERIODIC-CYCLE-LOOP-GUARD] Repeating a 4-step click cycle (A->B->C->D->A->B->C->D) must trip LOOP_GUARD
+        // immediately on the 2nd repetition even though each individual step appears only once inside suffix(6).
+        var cycleSM = TurnStateMachine()
+        let cycSteps: [[AgentStep]] = [
+            [.click(ref: nil, x: 167, y: 177, button: .left, count: 1, modifiers: [])],
+            [.click(ref: nil, x: 185, y: 397, button: .left, count: 1, modifiers: [])],
+            [.click(ref: nil, x: 185, y: 422, button: .left, count: 1, modifiers: [])],
+            [.click(ref: nil, x: 315, y: 421, button: .left, count: 1, modifiers: [])],
+        ]
+        for s in cycSteps + Array(cycSteps.prefix(3)) {
+            _ = cycleSM.recordExecutedBatch(steps: s, semanticSignatures: s.map { $0.semanticLoopSignature(in: nil) }, hadMaterialVisualChange: true)
+        }
+        let cycleTripped = cycleSM.evaluateLoopGuard(
+            steps: cycSteps[3],
+            semanticSignatures: cycSteps[3].map { $0.semanticLoopSignature(in: nil) },
+            isRepeatableNavigationOnly: false
+        ).shouldTrip
+        check(
+            "[PERIODIC-CYCLE-LOOP-GUARD] 4-step periodic click oscillation A->B->C->D->A->B->C->D trips LOOP_GUARD on the 2nd cycle",
+            cycleTripped
+        )
+
+        // [SINGLE-ROW-POPUP-SPARSE-AX] A tall floating popup (height >= 240) whose AX nodes all collapse onto a single horizontal row
+        // (e.g. a custom dropdown exposing only 1 color-swatch strip while 80%+ of its vertical body is unindexed) must classify as `.sparseInterior`
+        // so Vision OCR and custom-canvas hover settle remain active.
+        let tallPopupBox = NormalizedRect(x: 220, y: 120, width: 260, height: 540)
+        let singleRowSwatches = (0..<8).map { i in
+            NormalizedRect(x: 340 + i * 16, y: 356, width: 12, height: 14)
+        }
+        let multiRowDialog = [
+            NormalizedRect(x: 240, y: 200, width: 180, height: 24),
+            NormalizedRect(x: 240, y: 360, width: 180, height: 24),
+            NormalizedRect(x: 360, y: 580, width: 80, height: 26),
+        ]
+        check(
+            "[SINGLE-ROW-POPUP-SPARSE-AX] Tall popup with single-row AX controls stays .sparseInterior while multi-row native modal stays .rich",
+            SceneGraphGeometry.computeAXCoverage(controlBoxes: singleRowSwatches, windowBox: tallPopupBox) == .sparseInterior
+                && SceneGraphGeometry.computeAXCoverage(controlBoxes: multiRowDialog, windowBox: tallPopupBox) == .rich
+        )
+
+        // [6-STEP-PERIODIC-LOOP-GUARD] Repeating a 6-step browser redirect/reload cycle
+        // (click -> click -> click -> cmd+l -> type URL -> wait) must trip LOOP_GUARD on the 2nd repetition.
+        var redirectSM = TurnStateMachine()
+        let cyc6: [[AgentStep]] = [
+            [.click(ref: nil, x: 231, y: 79, button: .left, count: 1, modifiers: [])],
+            [.click(ref: nil, x: 699, y: 711, button: .left, count: 1, modifiers: [])],
+            [.click(ref: nil, x: 650, y: 544, button: .left, count: 1, modifiers: [])],
+            [.hotkey(key: "l", modifiers: [.command])],
+            [.type(text: "https://example.com/ir", ref: nil, x: 400, y: 80, clearFirst: true, submit: true)],
+            [.wait(milliseconds: 5000)],
+        ]
+        for s in cyc6 + Array(cyc6.prefix(5)) {
+            _ = redirectSM.recordExecutedBatch(steps: s, semanticSignatures: s.map { $0.semanticLoopSignature(in: nil) }, hadMaterialVisualChange: true)
+        }
+        let waitDifferentMs: [AgentStep] = [.wait(milliseconds: 4000)]
+        let cyc6Tripped = redirectSM.evaluateLoopGuard(
+            steps: waitDifferentMs,
+            semanticSignatures: waitDifferentMs.map { $0.semanticLoopSignature(in: nil) },
+            isRepeatableNavigationOnly: false
+        ).shouldTrip
+        check(
+            "[6-STEP-PERIODIC-LOOP-GUARD] 6-step redirect/reload cycle with varying wait durations trips LOOP_GUARD on 2nd repetition",
+            cyc6Tripped
+        )
+
+        // [DURABLE-CROSS-TASK-MEMORY] High-frequency GUI action receipts in Task 2 must NEVER evict
+        // Task 1's completed research findings from ConversationTimeline when Task 3 starts.
+        var crossTaskTimeline = ConversationTimeline(maxEntries: 12)
+        crossTaskTimeline.record("user", "Look up 2020-2026 financial metrics")
+        crossTaskTimeline.recordCompletedExchange(
+            userGoal: "Look up 2020-2026 financial metrics",
+            assistantReply: "2025: 333.6 / 43.6 / 45.2; 2026 Q1-Q3: 133.9, 171.5, 195.3"
+        )
+        for i in 1...30 {
+            crossTaskTimeline.record("assistant", "Click step \(i)")
+            crossTaskTimeline.record("executed", "Clicked (\(i * 10), 200)")
+        }
+        let task3Prompt = try PromptBuilder.buildTurnPrompt(
+            timeline: crossTaskTimeline,
+            activeGoal: "Fill the financial table",
+            uiContext: nil,
+            frameID: 99,
+            hasReferenceFrame: false,
+            incrementalOnly: false,
+            hasActiveHistoryTurns: false
+        )
+        check(
+            "[DURABLE-CROSS-TASK-MEMORY] Completed prior task results survive 30+ subsequent GUI steps and render in Task 3 prompt",
+            task3Prompt.contains("PRIOR COMPLETED SESSION MEMORY")
+                && task3Prompt.contains("333.6")
+                && task3Prompt.contains("195.3")
+        )
+
+        // [UNINDEXED-BAND-TEXT-PROMOTION] A large web viewport with only top navbar + bottom footer/ad AX controls
+        // exposes a >= 35% unindexed vertical band so delegated-onClick leaf `AXStaticText` tiles get promoted,
+        // while a densely populated page returns nil (zero static text clutter).
+        let webWin = NormalizedRect(x: 200, y: 50, width: 760, height: 910)
+        let sparseGridPage: [NormalizedRect] = [
+            NormalizedRect(x: 220, y: 72, width: 700, height: 34),
+            NormalizedRect(x: 420, y: 118, width: 480, height: 24),
+            NormalizedRect(x: 380, y: 690, width: 520, height: 60),
+            NormalizedRect(x: 380, y: 860, width: 520, height: 50),
+        ]
+        let denseWebPage = sparseGridPage + [
+            NormalizedRect(x: 420, y: 280, width: 300, height: 36),
+            NormalizedRect(x: 420, y: 480, width: 300, height: 36),
+        ]
+        let detectedBand = SceneGraphGeometry.largestUnindexedVerticalBand(controlBoxes: sparseGridPage, windowBox: webWin)
+        let denseBand = SceneGraphGeometry.largestUnindexedVerticalBand(controlBoxes: denseWebPage, windowBox: webWin)
+        check(
+            "[UNINDEXED-BAND-TEXT-PROMOTION] Detects >= 35% unindexed central band on delegated-div grid pages and stays nil on dense pages",
+            detectedBand != nil
+                && (detectedBand!.minY <= 150 && detectedBand!.maxY >= 680)
+                && denseBand == nil
+        )
+
     print("ALL \(passedCount) ARCHITECTURE CHECKS PASSED")
 }
 

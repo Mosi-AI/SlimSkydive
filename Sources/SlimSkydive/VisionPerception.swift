@@ -17,8 +17,11 @@ public enum VisionPerception {
         public let confidence: Float
     }
 
+    private static let visionLock = NSLock()
+
     /// Pre-warms the Apple Neural Engine Vision text recognition graph in the background at session startup
     /// so live perception runs in ~45-75ms instead of paying a one-time cold compilation cost.
+    /// Serialized with `detect(...)` via `visionLock` so cold ANE/Espresso compilation never races with Turn 1 OCR.
     public static func warmUp() {
         let width = 128
         let height = 64
@@ -34,8 +37,10 @@ public enum VisionPerception {
         ), let img = ctx.makeImage() else {
             return
         }
+        visionLock.lock()
+        defer { visionLock.unlock() }
         let req = makeRequest()
-        try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
+        try? VNImageRequestHandler(cgImage: img, orientation: .up, options: [:]).perform([req])
     }
 
     /// Driven directly by the window's 2D spatial `AXCoverage` profile (`0ms` overhead on `.rich` native/web/IDE windows;
@@ -68,15 +73,31 @@ public enum VisionPerception {
         let roiHeight = min(1.0 - roiMinYBottom, max(0.04, Double(roiTopLeft.height) / 1000.0))
         let visionROI = CGRect(x: roiMinX, y: roiMinYBottom, width: roiWidth, height: roiHeight)
 
-        let request = makeRequest()
-        request.regionOfInterest = visionROI
-        do {
-            try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
-        } catch {
-            return ([], milliseconds(from: t0))
-        }
-
-        let observations = request.results ?? []
+        let observations: [VNRecognizedTextObservation] = {
+            visionLock.lock()
+            defer { visionLock.unlock() }
+            let request = makeRequest()
+            request.regionOfInterest = visionROI
+            do {
+                try VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:]).perform([request])
+                if let res = request.results, !res.isEmpty {
+                    return res
+                }
+            } catch {
+                NSLog("[VisionPerception] ANE/GPU OCR failed (%@); retrying with CPU fallback.", error.localizedDescription)
+            }
+            // Automatic CPU fallback when ANE/Metal compilation fails or returns empty on a valid desktop frame
+            let fallback = makeRequest()
+            fallback.usesCPUOnly = true
+            fallback.regionOfInterest = visionROI
+            do {
+                try VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:]).perform([fallback])
+                return fallback.results ?? []
+            } catch {
+                NSLog("[VisionPerception] CPU fallback OCR failed: %@", error.localizedDescription)
+                return []
+            }
+        }()
         guard !observations.isEmpty else {
             return ([], milliseconds(from: t0))
         }
@@ -85,9 +106,9 @@ public enum VisionPerception {
         rawItems.reserveCapacity(observations.count)
 
         for obs in observations {
-            guard let top = obs.topCandidates(1).first, top.confidence >= 0.18 else { continue }
+            guard let top = obs.topCandidates(1).first, top.confidence >= 0.28 else { continue }
             let cleaned = UIElementSnapshot.sanitizeText(top.string, maxLength: 90)
-            guard isMeaningfulUILabel(cleaned) else { continue }
+            guard isMeaningfulUILabel(cleaned, confidence: top.confidence) else { continue }
 
             // Vision boundingBox is normalized [0..1] inside `visionROI` with BOTTOM-LEFT origin
             let bb = obs.boundingBox
@@ -235,29 +256,36 @@ public enum VisionPerception {
         let req = VNRecognizeTextRequest()
         req.recognitionLevel = .accurate
         req.recognitionLanguages = ["zh-Hans", "en-US"]
-        req.usesLanguageCorrection = true
+        req.usesLanguageCorrection = false
+        req.minimumTextHeight = 0.006
         return req
     }
 
-    private static func isMeaningfulUILabel(_ text: String) -> Bool {
+    private static func isMeaningfulUILabel(_ text: String, confidence: Float = 1.0) -> Bool {
         guard !text.isEmpty else { return false }
         // Filter passive media/clock duration timestamps (`04:59`, `00:00`, `1:23:45`) that clutter `#ID` tables without offering actionable targets
         if text.range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil {
             return false
         }
+        var meaningfulScalarCount = 0
+        var hasUIActionSymbol = false
         for scalar in text.unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar) {
-                return true
-            }
-            // CJK Unified Ideographs & common UI symbols (×, +, ▶)
-            if (0x4E00...0x9FFF).contains(scalar.value)
+            if CharacterSet.alphanumerics.contains(scalar)
+                || (0x4E00...0x9FFF).contains(scalar.value)
                 || (0x3400...0x4DBF).contains(scalar.value)
-                || scalar == "×" || scalar == "▶"
             {
-                return true
+                meaningfulScalarCount += 1
+            } else if scalar == "×" || scalar == "▶" {
+                hasUIActionSymbol = true
             }
         }
-        return false
+        // Apple Vision `.accurate` quantizes valid CJK / dropdown-adjacent ribbon labels (e.g., `表格▾`, `图片▾`, `形状▾`)
+        // into the `0.30` confidence bucket. Require >= 2 alphanumeric/CJK characters in the `0.28..<0.45` bucket
+        // so real toolbar labels pass while 1-char icon misreads (`P`, `田`, `●`) are cleanly rejected.
+        if confidence < 0.45 {
+            return meaningfulScalarCount >= 2
+        }
+        return meaningfulScalarCount >= 1 || hasUIActionSymbol
     }
 
     private static func expand(_ r: ScreenRect, by pad: Int) -> ScreenRect {

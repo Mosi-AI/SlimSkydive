@@ -89,6 +89,53 @@ enum KeychainSecrets {
     }
 }
 
+struct PlannedTurnResult: Sendable {
+    let rawReply: String
+    let plan: AgentTurnPlan
+    let protocolMode: String
+    let toolSchemaCount: Int
+    let toolCalls: [ToolRegistry.RawToolCall]
+    let reasoningContent: String
+    let finishReason: String?
+    let usage: TokenUsageTrace?
+    enum Retry { case format }
+    let retry: Retry?
+    let retryReason: String?
+    let firstAttemptRaw: String?
+}
+
+struct PlannerReply: Sendable {
+    let content: String
+    let toolCalls: [ToolRegistry.RawToolCall]
+    var reasoningContent: String = ""
+    var finishReason: String?
+    var usage: TokenUsageTrace?
+
+    func decoded(allowedSurface: ToolSurface = .full) throws -> (raw: String, plan: AgentTurnPlan) {
+        guard !toolCalls.isEmpty else {
+            if let parsed = try? AgentTurnPlan.parse(content) {
+                return (content, parsed)
+            }
+            // Standard Native Tools completion: when the model returns a genuine natural-language
+            // answer with zero `tool_calls` (and NOT a malformed JSON / leaked tool-call payload),
+            // accept it cleanly as `.completed` instead of failing a finished task.
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty,
+                !trimmed.hasPrefix("{"),
+                !trimmed.hasPrefix("["),
+                !trimmed.contains("\"tool_calls\""),
+                !trimmed.contains("\"action\":")
+            {
+                let plan = AgentTurnPlan(narration: trimmed, status: .completed, annotations: [], steps: [])
+                return (trimmed, plan)
+            }
+            return (content, try AgentTurnPlan.parse(content))
+        }
+        let plan = try ToolRegistry.buildTurnPlan(from: toolCalls, assistantText: content, allowedSurface: allowedSurface)
+        return (ToolRegistry.formatHistorySummary(for: plan, toolCalls: toolCalls), plan)
+    }
+}
+
 protocol PlannerService: Sendable {
     func hasStatefulContext(for provider: ProviderKind) async -> Bool
     func warmup(provider: ProviderKind, model: String, systemInstruction: String) async
@@ -96,8 +143,130 @@ protocol PlannerService: Sendable {
         _ request: PlannerRequest,
         onPartialText: (@Sendable (String) -> Void)?
     ) async throws -> String
+    func completeChatCompletionsWithTools(
+        _ query: PlannerRequest,
+        onPartialText: (@Sendable (String) -> Void)?
+    ) async throws -> PlannerReply
     func resetConversation() async
     func disconnect() async
+}
+
+extension PlannerService {
+    /// Routes OpenAI-compatible/DeepSeek turns through native `tools` calling with a single safe retry budget,
+    /// never falling back to free-form JSON for auth/quota/server errors or malformed arguments.
+    func planTurn(
+        _ request: PlannerRequest,
+        onPartialText: (@Sendable (String) -> Void)? = nil,
+        canRetrySafely: @Sendable () -> Bool = { true }
+    ) async throws -> PlannedTurnResult {
+        let schemaCount = ToolRegistry.openAIToolsJSONObjects(toolSurface: request.toolSurface).count
+
+        func retry(native: Bool, reason: String, firstRaw: String?) async throws -> PlannedTurnResult {
+            try Task.checkCancellation()
+            guard canRetrySafely() else { throw CancellationError() }
+            let query = request.retryRequest(useNativeTools: native, rejectionReason: reason)
+            if native {
+                let reply = try await completeChatCompletionsWithTools(query, onPartialText: onPartialText)
+                let (raw, plan) = try reply.decoded(allowedSurface: request.toolSurface)
+                return PlannedTurnResult(
+                    rawReply: raw,
+                    plan: plan,
+                    protocolMode: "Native Tools",
+                    toolSchemaCount: schemaCount,
+                    toolCalls: reply.toolCalls,
+                    reasoningContent: reply.reasoningContent,
+                    finishReason: reply.finishReason,
+                    usage: reply.usage,
+                    retry: .format,
+                    retryReason: reason,
+                    firstAttemptRaw: firstRaw
+                )
+            } else {
+                let raw = try await complete(query, onPartialText: onPartialText)
+                let plan = try AgentTurnPlan.parse(raw)
+                return PlannedTurnResult(
+                    rawReply: raw,
+                    plan: plan,
+                    protocolMode: (request.provider == .deepSeek || request.provider == .openAICompatible) ? "JSON Fallback" : "JSON",
+                    toolSchemaCount: 0,
+                    toolCalls: [],
+                    reasoningContent: "",
+                    finishReason: nil,
+                    usage: nil,
+                    retry: .format,
+                    retryReason: reason,
+                    firstAttemptRaw: firstRaw
+                )
+            }
+        }
+
+        switch request.provider {
+        case .deepSeek, .openAICompatible:
+            let reply: PlannerReply
+            do {
+                reply = try await completeChatCompletionsWithTools(request, onPartialText: onPartialText)
+            } catch let error as SlimSkydiveError where error.message.contains("被截断") || error.message.contains("max_tokens") {
+                return try await retry(native: true, reason: error.message, firstRaw: nil)
+            } catch let error as SlimSkydiveError where Self.shouldFallbackFromTools(error) {
+                return try await retry(native: false, reason: error.message, firstRaw: nil)
+            }
+            // A malformed proposal is not a provider capability failure. Keep workspace
+            // tools available on retry, without allowing shell commands in free-form JSON.
+            do {
+                let (raw, plan) = try reply.decoded(allowedSurface: request.toolSurface)
+                return PlannedTurnResult(
+                    rawReply: raw,
+                    plan: plan,
+                    protocolMode: "Native Tools",
+                    toolSchemaCount: schemaCount,
+                    toolCalls: reply.toolCalls,
+                    reasoningContent: reply.reasoningContent,
+                    finishReason: reply.finishReason,
+                    usage: reply.usage,
+                    retry: nil,
+                    retryReason: nil,
+                    firstAttemptRaw: nil
+                )
+            } catch {
+                let firstSummary = reply.toolCalls.isEmpty
+                    ? reply.content
+                    : reply.toolCalls.map { "\($0.name)(\($0.argumentsJSON))" }.joined(separator: "; ")
+                return try await retry(native: true, reason: error.localizedDescription, firstRaw: firstSummary)
+            }
+        default:
+            let raw = try await complete(request, onPartialText: onPartialText)
+            do {
+                return PlannedTurnResult(
+                    rawReply: raw,
+                    plan: try AgentTurnPlan.parse(raw),
+                    protocolMode: "JSON",
+                    toolSchemaCount: 0,
+                    toolCalls: [],
+                    reasoningContent: "",
+                    finishReason: nil,
+                    usage: nil,
+                    retry: nil,
+                    retryReason: nil,
+                    firstAttemptRaw: nil
+                )
+            } catch {
+                return try await retry(native: false, reason: error.localizedDescription, firstRaw: raw)
+            }
+        }
+    }
+
+    private static func shouldFallbackFromTools(_ error: SlimSkydiveError) -> Bool {
+        let msg = error.message
+        if msg.contains("HTTP 401") || msg.contains("HTTP 403") || msg.contains("HTTP 404")
+            || msg.contains("HTTP 429") || msg.contains("HTTP 5")
+            || msg.contains("被截断") || msg.contains("max_tokens")
+        {
+            return false
+        }
+        return msg.contains("HTTP 400") || msg.contains("返回内容为空") || msg.contains("JSON")
+            || msg.contains("工具") || msg.contains("tool_calls") || msg.contains("未提供任何动作")
+            || msg.contains("未返回有效")
+    }
 }
 
 private final class DisallowRedirectsDelegate: NSObject, URLSessionTaskDelegate, Sendable {
@@ -124,10 +293,24 @@ actor ModelRouter: PlannerService {
     private var openAIPreviousResponseID: String?
     private var openAISocketInFlight = false
 
+    /// Generous output cap across providers; plain-JSON SSE turns terminate early via
+    /// `StreamingJSON.ObjectBalanceTracker` once the top-level `{...}` closes, so raising this cap
+    /// adds zero latency to short turns while preventing mid-script truncation in `write_file`.
+    private static let maxOutputTokens = 16_384
+
+    private static let nativeToolContract =
+        "TOOL CALLING MODE: Invoke the provided tool functions to act on the desktop or local workspace (prefer `ref` over `(x,y)` when listed). On every desktop action tool, set required `status='completed'` when this call finishes the entire user request and `status='acting'` whenever more steps or verification remain. You may batch multiple deterministic sequential tool calls in one turn when layout will not unexpectedly shift—for example, filling an entire table row in one turn using alternating `type` (without submit) + `hotkey('tab')` calls rather than emitting a standalone `tab` into an empty cell. For local files, use `read_file` for bounded line-numbered inspection, `write_file` to create new files/scripts, `edit_file` for exact targeted in-place patches (avoid shell `sed` slicing loops or rewriting whole files for small changes), and `run_command` to execute/verify CLI tools (batch independent probes into a single command). Use `ask_user` to clarify or hand off passwords/CAPTCHA, and call `finish` once every requirement and check passes. Keep any text narration brief."
+
+    private static let verificationToolContract =
+        "VERIFICATION MODE: You are an independent read-only reviewer. Use `run_command` or `read_file` to confirm outputs, exit codes, errors, warnings, and any attached image against the user goal. Do NOT modify files in this phase. Call `finish(summary)` when everything passes cleanly, or `request_repair(defects)` with concise actionable fixes if concrete defects remain."
+
+    private static let verdictToolContract =
+        "VERIFICATION VERDICT: You have already inspected the workspace outputs and attached visual result. Make your final judgment now: call `finish(summary)` if every requirement passes cleanly with zero errors/warnings and acceptable quality, OR call `request_repair(defects)` with concise actionable defects if anything still needs fixing."
+
     init() {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 35
-        config.timeoutIntervalForResource = 50
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 120
         config.httpShouldSetCookies = false
         config.waitsForConnectivity = false
         config.httpMaximumConnectionsPerHost = 4
@@ -270,7 +453,7 @@ actor ModelRouter: PlannerService {
             payload["previous_response_id"] = prevID
         }
 
-        let jsonBytes = try JSONSerialization.data(withJSONObject: payload)
+        let jsonBytes = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         let messageString = String(decoding: jsonBytes, as: UTF8.self)
 
         do {
@@ -390,7 +573,7 @@ actor ModelRouter: PlannerService {
             "system": query.systemInstruction,
             "messages": messages,
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         let (data, resp) = try await urlSession.data(for: req)
         try Self.verifyHTTP200(resp, data: data, provider: "Anthropic")
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -449,7 +632,7 @@ actor ModelRouter: PlannerService {
                 "responseMimeType": "application/json"
             ],
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         let (data, resp) = try await urlSession.data(for: req)
         try Self.verifyHTTP200(resp, data: data, provider: "Gemini")
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -477,21 +660,33 @@ actor ModelRouter: PlannerService {
         Stage.record(.warmupReady)
     }
 
-    private func completeDeepSeek(
-        _ query: PlannerRequest,
-        onPartialText: (@Sendable (String) -> Void)?
-    ) async throws -> String {
-        let apiKey = try KeychainSecrets.read(.deepSeek)
-        let base = (query.baseURL.isEmpty ? ProviderKind.deepSeek.defaultBaseURL : query.baseURL)
+    private func buildChatCompletionsURL(for provider: ProviderKind, baseURL: String) throws -> URL {
+        let base = (baseURL.isEmpty ? provider.defaultBaseURL : baseURL)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: base + "/chat/completions"),
             let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
         else {
-            throw SlimSkydiveError("DeepSeek Base URL 无效。")
+            throw SlimSkydiveError("\(provider == .deepSeek ? "DeepSeek" : "OpenAI 兼容接口") Base URL 无效。")
         }
+        return url
+    }
+
+    nonisolated func buildChatCompletionsRequest(
+        _ query: PlannerRequest,
+        url: URL,
+        apiKey: String,
+        useNativeTools: Bool,
+        includeThinkingControl: Bool,
+        effortOverride: ReasoningEffort? = nil
+    ) throws -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
         // Text-first prefix ordering (`[System] + [Invariant UI Scene Text] -> [Dynamic Image LAST]`):
-        // Preserves ~2,000+ server KV-cache hit tokens (`prompt_cache_hit_tokens`) across turns even when screen pixels change!
+        // Preserves server KV-cache hit tokens across turns even when screen pixels change.
         var userParts: [[String: Any]] = [
             ["type": "text", "text": query.turnPrompt]
         ]
@@ -513,81 +708,204 @@ actor ModelRouter: PlannerService {
             ])
         }
 
-        func makeRequest(includeThinkingControl: Bool, effortOverride: ReasoningEffort? = nil) throws -> URLRequest {
-            let effectiveEffort = effortOverride ?? query.effort
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-
-            var messages: [[String: Any]] = [
-                ["role": "system", "content": query.systemInstruction + "\n\n" + PromptBuilder.compactJSONContract]
-            ]
-            for turn in query.historyTurns {
-                var hParts: [[String: Any]] = [["type": "text", "text": turn.userText]]
-                if let histImg = turn.imageJPEG {
-                    hParts.append([
-                        "type": "image_url",
-                        "image_url": ["url": "data:image/jpeg;base64," + histImg.base64EncodedString()],
+        let contractSuffix: String
+        if useNativeTools {
+            switch query.toolSurface {
+            case .full, .guiOnly: contractSuffix = Self.nativeToolContract
+            case .verification: contractSuffix = Self.verificationToolContract
+            case .verdictOnly: contractSuffix = Self.verdictToolContract
+            }
+        } else {
+            contractSuffix = PromptBuilder.compactJSONContract
+        }
+        var messages: [[String: Any]] = [
+            ["role": "system", "content": query.systemInstruction + "\n\n" + contractSuffix]
+        ]
+        for turn in query.historyTurns {
+            var hParts: [[String: Any]] = [["type": "text", "text": turn.userText]]
+            if let histImg = turn.imageJPEG {
+                hParts.append([
+                    "type": "image_url",
+                    "image_url": ["url": "data:image/jpeg;base64," + histImg.base64EncodedString()],
+                ])
+            }
+            messages.append(["role": "user", "content": hParts])
+            if useNativeTools && !turn.toolInteractions.isEmpty {
+                let wireCalls: [[String: Any]] = turn.toolInteractions.map { item in
+                    [
+                        "id": item.id,
+                        "type": "function",
+                        "function": [
+                            "name": item.name,
+                            "arguments": item.argumentsJSON,
+                        ],
+                    ]
+                }
+                messages.append(["role": "assistant", "content": "", "tool_calls": wireCalls])
+                for item in turn.toolInteractions {
+                    messages.append([
+                        "role": "tool",
+                        "tool_call_id": item.id,
+                        "content": item.result,
                     ])
                 }
-                messages.append(["role": "user", "content": hParts])
+            } else {
                 messages.append(["role": "assistant", "content": turn.assistantJSON])
             }
-            messages.append(["role": "user", "content": userParts])
+        }
+        messages.append(["role": "user", "content": userParts])
 
-            let maxTokens = (effectiveEffort == .none) ? 640 : 1800
-            var body: [String: Any] = [
-                "model": query.model,
-                "stream": true,
-                "temperature": 0.1,
-                "max_tokens": maxTokens,
-                "response_format": ["type": "json_object"],
-                "messages": messages,
-            ]
-            if includeThinkingControl {
-                // DeepSeek V4.1 Flash defaults to thinking=enabled unless explicitly disabled!
-                // Never send both `thinking` and `reasoning_effort` simultaneously (causes 400 conflict).
-                switch effectiveEffort {
-                case .none:
-                    body["thinking"] = ["type": "disabled"]
-                case .low, .medium:
-                    body["reasoning_effort"] = "low"
-                case .high:
-                    body["reasoning_effort"] = "high"
-                }
-            }
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            return req
+        var body: [String: Any] = [
+            "model": query.model,
+            "stream": true,
+            "stream_options": ["include_usage": true],
+            "temperature": 0.1,
+            "max_tokens": Self.maxOutputTokens,
+            "messages": messages,
+        ]
+        if useNativeTools {
+            body["tools"] = ToolRegistry.openAIToolsJSONObjects(toolSurface: query.toolSurface)
+            body["tool_choice"] = "auto"
+        } else {
+            body["response_format"] = ["type": "json_object"]
         }
 
+        if includeThinkingControl && query.provider == .deepSeek {
+            let effectiveEffort = effortOverride ?? query.effort
+            switch effectiveEffort {
+            case .none:
+                body["thinking"] = ["type": "disabled"]
+            case .low, .medium:
+                body["reasoning_effort"] = "low"
+            case .high:
+                body["reasoning_effort"] = "high"
+            }
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return req
+    }
+
+    func completeChatCompletionsWithTools(
+        _ query: PlannerRequest,
+        onPartialText: (@Sendable (String) -> Void)?
+    ) async throws -> PlannerReply {
+        let providerLabel = query.provider == .deepSeek ? "DeepSeek" : "OpenAI-Compatible"
+        let apiKey = try KeychainSecrets.read(query.provider)
+        let url = try buildChatCompletionsURL(for: query.provider, baseURL: query.baseURL)
+        let base = (query.baseURL.isEmpty ? query.provider.defaultBaseURL : query.baseURL)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+
         do {
+            let req = try buildChatCompletionsRequest(
+                query,
+                url: url,
+                apiKey: apiKey,
+                useNativeTools: true,
+                includeThinkingControl: query.provider == .deepSeek
+            )
             return try await streamChatCompletionsSSE(
-                request: try makeRequest(includeThinkingControl: true),
-                providerLabel: "DeepSeek",
+                request: req,
+                providerLabel: providerLabel,
+                allowJSONEarlyStop: false,
                 onPartialText: onPartialText
             )
+        } catch is CancellationError {
+            if query.provider == .deepSeek {
+                Task { await self.prewarmHTTPSConnection(for: .deepSeek, baseURL: base) }
+            }
+            throw CancellationError()
+        } catch let err as SlimSkydiveError where query.provider == .deepSeek
+            && query.effort != .none && err.message.contains("返回内容为空")
+        {
+            let req = try buildChatCompletionsRequest(
+                query,
+                url: url,
+                apiKey: apiKey,
+                useNativeTools: true,
+                includeThinkingControl: true,
+                effortOverride: ReasoningEffort.none
+            )
+            return try await streamChatCompletionsSSE(
+                request: req,
+                providerLabel: providerLabel,
+                allowJSONEarlyStop: false,
+                onPartialText: onPartialText
+            )
+        } catch let err as SlimSkydiveError where query.provider == .deepSeek
+            && err.message.contains("HTTP 400")
+            && (err.message.contains("thinking") || err.message.contains("reasoning_effort"))
+        {
+            let req = try buildChatCompletionsRequest(
+                query,
+                url: url,
+                apiKey: apiKey,
+                useNativeTools: true,
+                includeThinkingControl: false
+            )
+            return try await streamChatCompletionsSSE(
+                request: req,
+                providerLabel: providerLabel,
+                allowJSONEarlyStop: false,
+                onPartialText: onPartialText
+            )
+        }
+    }
+
+    private func completeDeepSeek(
+        _ query: PlannerRequest,
+        onPartialText: (@Sendable (String) -> Void)?
+    ) async throws -> String {
+        let apiKey = try KeychainSecrets.read(.deepSeek)
+        let url = try buildChatCompletionsURL(for: .deepSeek, baseURL: query.baseURL)
+        let base = (query.baseURL.isEmpty ? ProviderKind.deepSeek.defaultBaseURL : query.baseURL)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+
+        do {
+            let req = try buildChatCompletionsRequest(
+                query,
+                url: url,
+                apiKey: apiKey,
+                useNativeTools: false,
+                includeThinkingControl: true
+            )
+            return try await streamChatCompletionsSSE(
+                request: req,
+                providerLabel: "DeepSeek",
+                onPartialText: onPartialText
+            ).content
         } catch is CancellationError {
             // Re-warm TLS/HTTP2 tunnel asynchronously after mid-stream cancellation (prevents proxy RST_STREAM cold-reconnect spike on next turn)
             Task { await self.prewarmHTTPSConnection(for: .deepSeek, baseURL: base) }
             throw CancellationError()
         } catch let err as SlimSkydiveError where query.effort != .none && err.message.contains("返回内容为空") {
-            // DeepSeek V4.1 Flash with `reasoning_effort` + `response_format: json_object` occasionally emits whitespace-only `content`
-            // (e.g. `Turn #2` `[+111708ms]`). Retry once cleanly with `thinking: disabled` (`.none`, ~400ms)!
+            let req = try buildChatCompletionsRequest(
+                query,
+                url: url,
+                apiKey: apiKey,
+                useNativeTools: false,
+                includeThinkingControl: true,
+                effortOverride: ReasoningEffort.none
+            )
             return try await streamChatCompletionsSSE(
-                request: try makeRequest(includeThinkingControl: true, effortOverride: ReasoningEffort.none),
+                request: req,
                 providerLabel: "DeepSeek",
                 onPartialText: onPartialText
-            )
+            ).content
         } catch let err as SlimSkydiveError where err.message.contains("HTTP 400")
             && (err.message.contains("thinking") || err.message.contains("reasoning_effort"))
         {
+            let req = try buildChatCompletionsRequest(
+                query,
+                url: url,
+                apiKey: apiKey,
+                useNativeTools: false,
+                includeThinkingControl: false
+            )
             return try await streamChatCompletionsSSE(
-                request: try makeRequest(includeThinkingControl: false),
+                request: req,
                 providerLabel: "DeepSeek",
                 onPartialText: onPartialText
-            )
+            ).content
         }
     }
 
@@ -598,80 +916,27 @@ actor ModelRouter: PlannerService {
         onPartialText: (@Sendable (String) -> Void)?
     ) async throws -> String {
         let apiKey = try KeychainSecrets.read(.openAICompatible)
-        let base = (query.baseURL.isEmpty ? ProviderKind.openAICompatible.defaultBaseURL : query.baseURL)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        guard let url = URL(string: base + "/chat/completions"),
-            let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
-        else {
-            throw SlimSkydiveError("OpenAI 兼容接口 Base URL 无效。")
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-
-        // Text-first prefix ordering (`[System] + [Invariant UI Scene Text] -> [Dynamic Image LAST]`):
-        // Preserves ~2,000+ server KV-cache hit tokens (`prompt_cache_hit_tokens`) across turns even when screen pixels change!
-        var userParts: [[String: Any]] = [
-            ["type": "text", "text": query.turnPrompt]
-        ]
-        if let refImg = query.referenceFrameJPEG {
-            userParts.append([
-                "type": "image_url",
-                "image_url": ["url": "data:image/jpeg;base64," + refImg.base64EncodedString()],
-            ])
-        }
-        if let preEncodedURL = query.currentFrameDataURL {
-            userParts.append([
-                "type": "image_url",
-                "image_url": ["url": preEncodedURL],
-            ])
-        } else if let curImg = query.currentFrameJPEG {
-            userParts.append([
-                "type": "image_url",
-                "image_url": ["url": "data:image/jpeg;base64," + curImg.base64EncodedString()],
-            ])
-        }
-
-        var compatMessages: [[String: Any]] = [
-            ["role": "system", "content": query.systemInstruction + "\n\n" + PromptBuilder.compactJSONContract]
-        ]
-        for turn in query.historyTurns {
-            var hParts: [[String: Any]] = [["type": "text", "text": turn.userText]]
-            if let histImg = turn.imageJPEG {
-                hParts.append([
-                    "type": "image_url",
-                    "image_url": ["url": "data:image/jpeg;base64," + histImg.base64EncodedString()],
-                ])
-            }
-            compatMessages.append(["role": "user", "content": hParts])
-            compatMessages.append(["role": "assistant", "content": turn.assistantJSON])
-        }
-        compatMessages.append(["role": "user", "content": userParts])
-
-        let maxTokens = (query.effort == .none) ? 640 : 1800
-        let body: [String: Any] = [
-            "model": query.model,
-            "stream": true,
-            "temperature": 0.1,
-            "max_tokens": maxTokens,
-            "response_format": ["type": "json_object"],
-            "messages": compatMessages,
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let url = try buildChatCompletionsURL(for: .openAICompatible, baseURL: query.baseURL)
+        let req = try buildChatCompletionsRequest(
+            query,
+            url: url,
+            apiKey: apiKey,
+            useNativeTools: false,
+            includeThinkingControl: false
+        )
         return try await streamChatCompletionsSSE(
             request: req,
             providerLabel: "OpenAI-Compatible",
             onPartialText: onPartialText
-        )
+        ).content
     }
 
     private func streamChatCompletionsSSE(
         request: URLRequest,
         providerLabel: String,
+        allowJSONEarlyStop: Bool = true,
         onPartialText: (@Sendable (String) -> Void)?
-    ) async throws -> String {
+    ) async throws -> PlannerReply {
         let (bytes, resp) = try await urlSession.bytes(for: request)
         guard let http = resp as? HTTPURLResponse else {
             throw SlimSkydiveError("\(providerLabel) 网络响应异常。")
@@ -695,39 +960,47 @@ actor ModelRouter: PlannerService {
         }
 
         var accumulatedContent = ""
+        var accumulatedReasoning = ""
         var rawFallbackLines: [String] = []
         var sawSSEData = false
         var sawFirstReasoningToken = false
-        var jsonDepth = 0
-        var jsonSawOpen = false
-        var jsonInString = false
-        var jsonEscaped = false
+        var sawFirstToolDelta = false
+        var lastFinishReason: String?
+        var usageTrace: TokenUsageTrace?
+        var hitTokenLimit = false
+        var jsonBalance = StreamingJSON.ObjectBalanceTracker()
+        var toolAssembler = ToolRegistry.StreamingToolCallAssembler()
 
-        func updateJSONBalance(_ chunk: String) -> Bool {
-            for ch in chunk {
-                if jsonInString {
-                    if jsonEscaped {
-                        jsonEscaped = false
-                    } else if ch == "\\" {
-                        jsonEscaped = true
-                    } else if ch == "\"" {
-                        jsonInString = false
-                    }
-                } else {
-                    if ch == "\"" {
-                        jsonInString = true
-                    } else if ch == "{" {
-                        jsonSawOpen = true
-                        jsonDepth += 1
-                    } else if ch == "}" && jsonSawOpen {
-                        jsonDepth -= 1
-                        if jsonDepth == 0 {
-                            return true
-                        }
-                    }
-                }
+        func parseUsage(from dict: [String: Any]) {
+            guard let u = dict["usage"] as? [String: Any] else { return }
+            let prompt = (u["prompt_tokens"] as? Int) ?? 0
+            let completion = (u["completion_tokens"] as? Int) ?? 0
+            let details = u["prompt_tokens_details"] as? [String: Any]
+            let cacheHit = (u["prompt_cache_hit_tokens"] as? Int)
+                ?? (details?["cached_tokens"] as? Int)
+                ?? 0
+            if prompt > 0 || completion > 0 {
+                usageTrace = TokenUsageTrace(promptTokens: prompt, completionTokens: completion, cacheHitTokens: cacheHit)
             }
-            return false
+        }
+
+        func ingestToolCallsArray(_ rawCalls: [[String: Any]]) {
+            for entry in rawCalls {
+                let idx = (entry["index"] as? Int) ?? 0
+                let id = entry["id"] as? String
+                let fnObj = entry["function"] as? [String: Any]
+                let name = fnObj?["name"] as? String
+                let args = fnObj?["arguments"] as? String
+                toolAssembler.feed(index: idx, id: id, name: name, argumentsChunk: args)
+            }
+            if !sawFirstToolDelta {
+                sawFirstToolDelta = true
+                Stage.record(.modelDeltaReceived)
+            }
+            let preview = toolAssembler.assembledCalls()
+                .map { "\($0.name)(\($0.argumentsJSON.count) chars)…" }
+                .joined(separator: " | ")
+            onPartialText?(accumulatedContent.isEmpty ? preview : accumulatedContent + "\n" + preview)
         }
 
         for try await rawLine in bytes.lines {
@@ -738,36 +1011,60 @@ actor ModelRouter: PlannerService {
             if trimmed.hasPrefix("data:") {
                 sawSSEData = true
                 let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                if payload == "[DONE]" { break }
+                if payload == "[DONE]" {
+                    break
+                }
                 guard let chunkData = payload.data(using: .utf8),
-                    let chunk = try? JSONSerialization.jsonObject(with: chunkData) as? [String: Any],
-                    let choice = (chunk["choices"] as? [[String: Any]])?.first
+                    let chunk = try? JSONSerialization.jsonObject(with: chunkData) as? [String: Any]
                 else { continue }
+                parseUsage(from: chunk)
+                guard let choice = (chunk["choices"] as? [[String: Any]])?.first else { continue }
 
                 if let delta = choice["delta"] as? [String: Any] {
+                    if let toolDeltas = delta["tool_calls"] as? [[String: Any]], !toolDeltas.isEmpty {
+                        ingestToolCallsArray(toolDeltas)
+                    }
                     if let content = delta["content"] as? String, !content.isEmpty {
                         accumulatedContent += content
                         Stage.record(.modelDeltaReceived)
                         onPartialText?(accumulatedContent)
-                        // Stop streaming immediately once the first complete top-level JSON plan closes,
-                        // preventing multi-second hallucinated trailing turns (`user=== LIVE SCREEN...`) or duplicated JSON!
-                        if updateJSONBalance(content) {
+                        // Early-stop ONLY when answering in plain JSON text without native `tool_calls`.
+                        if allowJSONEarlyStop && !toolAssembler.hasAnyCall && jsonBalance.feed(content) {
                             break
                         }
-                    } else if let reasoning = delta["reasoning_content"] as? String,
-                        !reasoning.isEmpty, !sawFirstReasoningToken
-                    {
-                        sawFirstReasoningToken = true
-                        Stage.record(.modelDeltaReceived)
+                    } else if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty {
+                        if accumulatedReasoning.utf8.count < 16_384 {
+                            accumulatedReasoning += reasoning
+                        }
+                        if !sawFirstReasoningToken {
+                            sawFirstReasoningToken = true
+                            Stage.record(.modelDeltaReceived)
+                        }
                     }
-                } else if let msg = choice["message"] as? [String: Any],
-                    let content = msg["content"] as? String, !content.isEmpty
-                {
-                    accumulatedContent += content
-                    Stage.record(.modelDeltaReceived)
-                    onPartialText?(accumulatedContent)
-                    if updateJSONBalance(content) {
-                        break
+                } else if let msg = choice["message"] as? [String: Any] {
+                    if let toolCalls = msg["tool_calls"] as? [[String: Any]], !toolCalls.isEmpty {
+                        ingestToolCallsArray(toolCalls)
+                    }
+                    if let content = msg["content"] as? String, !content.isEmpty {
+                        accumulatedContent += content
+                        Stage.record(.modelDeltaReceived)
+                        onPartialText?(accumulatedContent)
+                        if allowJSONEarlyStop && !toolAssembler.hasAnyCall && jsonBalance.feed(content) {
+                            break
+                        }
+                    }
+                }
+
+                if let finishReason = choice["finish_reason"] as? String {
+                    lastFinishReason = finishReason
+                    if finishReason == "length" {
+                        hitTokenLimit = true
+                    } else if finishReason == "tool_calls" || finishReason == "stop" {
+                        // Don't break before trailing `usage` chunk when stream_options is active and we have native tools;
+                        // DeepSeek sends usage in the same or immediately next chunk before `[DONE]`.
+                        if allowJSONEarlyStop {
+                            break
+                        }
                     }
                 }
             } else if !sawSSEData {
@@ -775,20 +1072,46 @@ actor ModelRouter: PlannerService {
             }
         }
 
-        if !accumulatedContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return accumulatedContent
+        if hitTokenLimit {
+            throw SlimSkydiveError("\(providerLabel) 输出达到 max_tokens 上限 (\(Self.maxOutputTokens)) 被截断，请精简脚本或分步写入。")
+        }
+
+        let assembledCalls = toolAssembler.assembledCalls()
+        if !assembledCalls.isEmpty || !accumulatedContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return PlannerReply(
+                content: accumulatedContent,
+                toolCalls: assembledCalls,
+                reasoningContent: accumulatedReasoning,
+                finishReason: lastFinishReason,
+                usage: usageTrace
+            )
         }
 
         // Fallback if an OpenAI-compatible server ignored `stream: true` and returned a single JSON body
         let joined = rawFallbackLines.joined(separator: "\n")
         if let data = joined.data(using: .utf8),
-            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let choice = (root["choices"] as? [[String: Any]])?.first,
-            let message = choice["message"] as? [String: Any],
-            let text = message["content"] as? String,
-            !text.isEmpty
+            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         {
-            return text
+            parseUsage(from: root)
+            if let choice = (root["choices"] as? [[String: Any]])?.first,
+                let message = choice["message"] as? [String: Any]
+            {
+                if let rawCalls = message["tool_calls"] as? [[String: Any]], !rawCalls.isEmpty {
+                    ingestToolCallsArray(rawCalls)
+                }
+                let text = (message["content"] as? String) ?? ""
+                let finish = choice["finish_reason"] as? String
+                let fallbackCalls = toolAssembler.assembledCalls()
+                if !fallbackCalls.isEmpty || !text.isEmpty {
+                    return PlannerReply(
+                        content: text,
+                        toolCalls: fallbackCalls,
+                        reasoningContent: (message["reasoning_content"] as? String) ?? "",
+                        finishReason: finish,
+                        usage: usageTrace
+                    )
+                }
+            }
         }
 
         throw SlimSkydiveError("\(providerLabel) 返回内容为空。")
@@ -841,7 +1164,7 @@ actor ModelRouter: PlannerService {
             "format": formatValue,
             "messages": ollamaMessages,
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         let (data, resp) = try await urlSession.data(for: req)
         try Self.verifyHTTP200(resp, data: data, provider: "Ollama")
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],

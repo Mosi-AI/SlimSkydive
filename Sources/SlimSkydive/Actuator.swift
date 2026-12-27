@@ -16,6 +16,7 @@ actor DesktopActuator {
     private let defocusHUDCallback: @MainActor @Sendable () -> Void
     private let notifySyntheticPointer: @Sendable (CGPoint) -> Void
     private var activeClipboardRestoreTask: Task<Void, Never>?
+    private var savedTaskInputSourceID: String?
 
     init(
         axInspector: AXInspector,
@@ -208,6 +209,9 @@ actor DesktopActuator {
             let res = try await performOpenURL(rawURL: rawURL, ticket: ticket, gate: gate, geometry: geometry)
             return (res, nil)
 
+        case .readFile, .writeFile, .editFile, .runCommand:
+            throw SlimSkydiveError("本地工作区工具应由 SessionController 调度执行。")
+
         case .move(let ref, let x, let y):
             try requireAccessibility()
             let target = try await resolvePoint(
@@ -220,6 +224,7 @@ actor DesktopActuator {
 
         case .click(let ref, let x, let y, let button, let count, let modifiers):
             try requireAccessibility()
+            await beginTaskASCIIGuard()
             // Fast-path skip when a `[click(#ref), type(...)]` micro-batch re-clicks an ALREADY focused editable input in the frontmost app!
             if followedByTypeInBatch,
                 let ref,
@@ -257,27 +262,44 @@ actor DesktopActuator {
             let cb = showPointerCallback
             await MainActor.run { cb(target, geometry, true) }
 
-            // Use AXPress ONLY for native popup `menuitem` items; for all standard buttons/links/tabs/rows/custom views,
-            // dispatch a real hardware-level CGEvent mouse click at the live AX center so custom NSButton/Electron/Web
-            // subclasses with no-op `accessibilityPerformPress` stubs NEVER silently swallow clicks!
+            // For open macOS `NSMenu` / `<select>` popup `menuitem` items:
+            // macOS modal `NSMenu` tracking requires live `mouseMoved` hover events + ~70ms settle so the menu
+            // updates `highlightedItem` before `leftMouseDown` arrives (and Chromium `<select>` popups ignore
+            // `AXPress` while tracking). Nudge pointer across the item, let `NSMenu` highlight it, then click!
             let isMenuItemRef = ref.flatMap { uiContext?.element(forRef: $0)?.role == "menuitem" } ?? false
-            if let ref, isMenuItemRef, button == .left, count == 1, modifiers.isEmpty,
-                let nativeResult = axInspector.performNativePressIfSupported(
-                    forRef: ref,
-                    observationID: uiContext?.observationID,
-                    geometry: geometry
-                ),
-                nativeResult.pressed
-            {
+            let targetNorm = geometry.toNormalized(target)
+            let hitsOpenMenuItem = isMenuItemRef || (targetNorm.map { norm in
+                uiContext?.elements.contains(where: { el in
+                    guard el.role == "menuitem" else { return false }
+                    let b = el.box
+                    return norm.x >= b.x - 4 && norm.x <= b.x + b.width + 4 && norm.y >= b.y - 4 && norm.y <= b.y + b.height + 4
+                }) ?? false
+            } ?? false)
+            if hitsOpenMenuItem && button == .left && count == 1 && modifiers.isEmpty {
+                let src = makeTaggedEventSource()
+                for dy: CGFloat in [-4.0, -2.0, 0.0] {
+                    let p = clampToPrimary(CGPoint(x: target.x, y: target.y + dy), geometry: geometry)
+                    if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left) {
+                        notifySyntheticPointer(p)
+                        stampAndPost(mv)
+                    }
+                    try await Task.sleep(for: .milliseconds(16))
+                }
+                // Let AppKit's modal NSMenu tracking loop settle hover highlight before mouseDown
+                try await Task.sleep(for: .milliseconds(140))
+                try postClick(at: target, button: button, count: count, modifiers: modifiers, holdUs: 36_000)
                 ObservationHandleStore.invalidateWindowListCache()
                 Stage.record(.stepExecuted)
-                try await Task.sleep(for: .milliseconds(14))
-                return ("\(step.summary) 已精准触发", geometry.toNormalized(target))
+                // Let NSMenu dismiss cleanly before the next AX/screen observation so menuitem refs don't go stale
+                try await Task.sleep(for: .milliseconds(95))
+                return ("\(step.summary) 已精准选择", geometry.toNormalized(target))
             }
 
-            try postClick(at: target, button: button, count: count, modifiers: modifiers)
+            let isRichAX = (uiContext?.axCoverage ?? .rich) == .rich
+            try await settleCustomCanvasHoverIfNeeded(at: target, uiContext: uiContext, geometry: geometry)
+            try postClick(at: target, button: button, count: count, modifiers: modifiers, holdUs: isRichAX ? 18_000 : 28_000)
             Stage.record(.stepExecuted)
-            try await Task.sleep(for: .milliseconds(14))
+            try await Task.sleep(for: .milliseconds(isRichAX ? 14 : 28))
             return ("\(step.summary) 已执行", geometry.toNormalized(target))
 
         case .drag(let fromX, let fromY, let toX, let toY):
@@ -315,13 +337,18 @@ actor DesktopActuator {
 
         case .type(let text, let ref, let x, let y, let clearFirst, let submit):
             try requireAccessibility()
+            await beginTaskASCIIGuard()
             var typedTargetNorm: NormalizedPoint?
             let obsID = uiContext?.observationID
 
             // Event-driven focus settle when the preceding step in the same micro-batch spawned a dynamic inline input
-            // inside an AX-rich window (skips polling on `.sparseInterior` / `.none` custom DirectUI/canvas windows):
-            if (ref == nil && x == nil && y == nil) && previousStepTriggeredUI && (uiContext?.axCoverage ?? .rich) == .rich {
-                _ = await axInspector.awaitEditableFocusSettle(geometry: geometry, maxWaitMs: 160)
+            // (AX-rich apps poll AX focus; non-AX GPU/canvas command palettes settle briefly so keystrokes land cleanly):
+            if (ref == nil && x == nil && y == nil) && previousStepTriggeredUI {
+                if (uiContext?.axCoverage ?? .rich) == .rich {
+                    _ = await axInspector.awaitEditableFocusSettle(geometry: geometry, maxWaitMs: 160)
+                } else {
+                    try await Task.sleep(for: .milliseconds(75))
+                }
             }
 
             // Single consolidated IPC read for live focus state before deciding whether to click
@@ -376,12 +403,14 @@ actor DesktopActuator {
                 }
                 let cb = showPointerCallback
                 await MainActor.run { cb(target, geometry, true) }
-                try postClick(at: target, button: .left, count: 1, modifiers: [])
+                let isRichAX = (uiContext?.axCoverage ?? .rich) == .rich
+                try await settleCustomCanvasHoverIfNeeded(at: target, uiContext: uiContext, geometry: geometry)
+                try postClick(at: target, button: .left, count: 1, modifiers: [], holdUs: isRichAX ? 18_000 : 28_000)
                 // Event-driven focus settle (`0–12ms` on responsive UIs instead of a hardcoded 75ms blind sleep!)
-                if (uiContext?.axCoverage ?? .rich) == .rich {
+                if isRichAX {
                     _ = await axInspector.awaitEditableFocusSettle(geometry: geometry, maxWaitMs: 65)
                 } else {
-                    try await Task.sleep(for: .milliseconds(35))
+                    try await Task.sleep(for: .milliseconds(45))
                 }
                 liveFocus = axInspector.inspectLiveFocus(
                     targetRef: normalizedRef,
@@ -433,12 +462,48 @@ actor DesktopActuator {
                 }
             }
 
+            if ref == nil && x == nil {
+                try await ensureFrontmostAppOnPrimaryIfNeeded(ticket: ticket, gate: gate, geometry: geometry)
+            }
             // 3-Tier Native Text Injection:
-            // - Single-line text (<= 160 UTF-16 units, no newlines): direct hardware UTF-16 Unicode events (`keyboardSetUnicodeString`),
-            //   zero `NSPasteboard` touch, zero clipboard restore race, bypasses CJK Pinyin IME pre-edit, and never triggers `⌘V` file-paste!
-            // - Multi-line code/blocks or long payloads (> 160 UTF-16 units): serialized transactional clipboard paste.
-            if !text.contains("\n") && !text.contains("\r") && text.utf16.count <= 160 {
-                try await typeUnicodeCharactersDirectly(text, ticket: ticket, gate: gate)
+            // - Single-line `\t`-delimited field sequences (presentation/document tables & multi-field forms):
+            //   inject each cell segment cleanly and emit real hardware `kVK_Tab` between segments so table cells advance deterministically!
+            // - Single-line ASCII inside non-AX / GPU / canvas / modal toolkits (Blender, SDL, GLFW, games, remote desktops):
+            //   real hardware `virtualKeyCode` keystrokes, because `GHOST_SystemCocoa` / raw event loops ignore `virtualKey: 0` Unicode-only events.
+            // - Single-line text inside AX-editable native/web inputs (or non-ASCII Unicode): direct hardware UTF-16 Unicode events (`keyboardSetUnicodeString`),
+            //   zero `NSPasteboard` touch, bypasses CJK Pinyin IME pre-edit, and never triggers `⌘V` file-paste!
+            // - Multi-line code/blocks, spreadsheet TSV grids (`\n`), or long payloads (> 160 UTF-16 units): serialized transactional clipboard paste.
+            if text.contains("\t") && !text.contains("\n") && !text.contains("\r") && text.utf16.count <= 600 {
+                let segments = text.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+                for (segIdx, seg) in segments.enumerated() {
+                    guard await gate.awaitReady(ticket), gate.admitStep(ticket) else { throw CancellationError() }
+                    if !seg.isEmpty {
+                        let segHardwareASCII = (refSnapshot?.editable != true)
+                            && !liveFocus.hasEditableFocus
+                            && seg.allSatisfy { Self.asciiKeyStroke(for: $0) != nil }
+                        if segHardwareASCII {
+                            try await typeASCIIKeystrokesDirectly(seg, ticket: ticket, gate: gate)
+                        } else {
+                            try await typeUnicodeCharactersDirectly(seg, ticket: ticket, gate: gate)
+                        }
+                        try await Task.sleep(for: .milliseconds(18))
+                    }
+                    if segIdx < segments.count - 1 {
+                        guard await gate.awaitReady(ticket), gate.admitStep(ticket) else { throw CancellationError() }
+                        try postKey(key: "tab", modifiers: [])
+                        try await Task.sleep(for: .milliseconds(36))
+                    }
+                }
+            } else if !text.contains("\n") && !text.contains("\r") && text.utf16.count <= 160 {
+                let useHardwareKeycodes = (refSnapshot?.editable != true)
+                    && !liveFocus.hasEditableFocus
+                    && !text.isEmpty
+                    && text.allSatisfy { Self.asciiKeyStroke(for: $0) != nil }
+                if useHardwareKeycodes {
+                    try await typeASCIIKeystrokesDirectly(text, ticket: ticket, gate: gate)
+                } else {
+                    try await typeUnicodeCharactersDirectly(text, ticket: ticket, gate: gate)
+                }
             } else {
                 try await pasteTextPreservingClipboard(text, ticket: ticket, gate: gate)
             }
@@ -459,6 +524,7 @@ actor DesktopActuator {
             }
             try requireAccessibility()
             await ensureExternalTargetAppActiveIfNeeded(geometry: geometry)
+            try await ensureFrontmostAppOnPrimaryIfNeeded(ticket: ticket, gate: gate, geometry: geometry)
             guard await gate.awaitReady(ticket), gate.admitStep(ticket, condition: !Task.isCancelled) else {
                 throw CancellationError()
             }
@@ -473,7 +539,11 @@ actor DesktopActuator {
             }
         // Modified OS command shortcuts (`⌘T`, `⌘S`, `⇧⌘P`) dispatch synchronously via Cocoa `performKeyEquivalent:`;
         // plain unmodified keys (`up`/`down`/`space` in 60fps `<canvas>` loops) hold >2 frames and settle appropriately.
+        let needsASCIIGuard = (uiContext?.axCoverage != .rich)
         let postHotkeySettleMs = modifiers.isEmpty ? 32 : 12
+        if needsASCIIGuard {
+            await beginTaskASCIIGuard()
+        }
         try postKey(key: key, modifiers: modifiers)
         ObservationHandleStore.invalidateWindowListCache()
         Stage.record(.stepExecuted)
@@ -483,6 +553,7 @@ actor DesktopActuator {
         case .invokeMenu(let path):
             try requireAccessibility()
             await ensureExternalTargetAppActiveIfNeeded(geometry: geometry)
+            try await ensureFrontmostAppOnPrimaryIfNeeded(ticket: ticket, gate: gate, geometry: geometry)
             guard await gate.awaitReady(ticket), gate.admitStep(ticket, condition: !Task.isCancelled) else {
                 throw CancellationError()
             }
@@ -661,6 +732,24 @@ actor DesktopActuator {
         }
     }
 
+    /// Hard Primary-Display-Only invariant for keyboard/menu dispatch:
+    /// Never send keystrokes or menu actions to an app whose active window sits strictly off the Primary Display.
+    /// Relocates (or spawns a movable new window from secondary fullscreen) onto the Primary Display first.
+    private func ensureFrontmostAppOnPrimaryIfNeeded(
+        ticket: ActionGate.Ticket,
+        gate: ActionGate,
+        geometry: CaptureGeometry
+    ) async throws {
+        guard let frontApp = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication }),
+            frontApp.processIdentifier != getpid(),
+            frontApp.bundleIdentifier != "com.apple.finder"
+        else { return }
+        if !axInspector.appHasOnScreenPrimaryWindow(pid: frontApp.processIdentifier, geometry: geometry) {
+            let ws = PrimaryWorkspace(geometry: geometry, pid: frontApp.processIdentifier)
+            _ = try await ws.placeAfterLaunch(ticket: ticket, gate: gate)
+        }
+    }
+
     private func ensureExternalTargetAppActiveIfNeeded(geometry: CaptureGeometry) async {
         let defocus = defocusHUDCallback
         let frontPID = await MainActor.run {
@@ -797,11 +886,32 @@ actor DesktopActuator {
         }
     }
 
+    /// Custom-rendered GPU/canvas UIs (OpenGL/Metal/Qt/SDL/CAD/game engines where `axCoverage != .rich`)
+    /// run hover hit-testing, active-subregion switching, and tooltip dismissal on their own ~60Hz loop.
+    /// Waiting ~2 frames after pointer landing + confirming hover prevents the first click from being
+    /// swallowed by a stale tooltip or previous pane focus. Native AX apps incur 0ms overhead.
+    private func settleCustomCanvasHoverIfNeeded(
+        at target: CGPoint,
+        uiContext: UIContextSnapshot?,
+        geometry: CaptureGeometry
+    ) async throws {
+        guard (uiContext?.axCoverage ?? .rich) != .rich else { return }
+        try await Task.sleep(for: .milliseconds(36))
+        let src = makeTaggedEventSource()
+        let p = clampToPrimary(target, geometry: geometry)
+        if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left) {
+            notifySyntheticPointer(p)
+            stampAndPost(mv)
+        }
+        try await Task.sleep(for: .milliseconds(22))
+    }
+
     private func postClick(
         at point: CGPoint,
         button: MouseButton,
         count: Int,
-        modifiers: [KeyModifier]
+        modifiers: [KeyModifier],
+        holdUs: useconds_t = 18_000
     ) throws {
         let src = makeTaggedEventSource()
         let cgButton: CGMouseButton
@@ -836,7 +946,7 @@ actor DesktopActuator {
             up.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
             notifySyntheticPointer(point)
             stampAndPost(down)
-            usleep(18_000)
+            usleep(holdUs)
             notifySyntheticPointer(point)
             stampAndPost(up)
             if clickIndex < count {
@@ -954,6 +1064,152 @@ actor DesktopActuator {
         }
     }
 
+    /// Task-scoped ASCII Input Source Guard:
+    /// On macOS, CJK IMEs (e.g. Sogou Pinyin, Apple Pinyin) bind to a target view's `NSTextInputContext`
+    /// when a text field is clicked, and switching input sources mid-typing races with IME XPC teardown
+    /// (trapping ASCII/hex payloads in uncommitted pre-edit candidate bars).
+    /// Switching ONCE to the system ASCII-capable layout before the task's first interactive click/type/hotkey
+    /// keeps both hardware US-ANSI keycodes and direct UTF-16 Unicode injection (`keyboardSetUnicodeString`)
+    /// 100% deterministic with zero IME popups, then restores the user's exact original input source once
+    /// when the task finishes, pauses, or is interrupted.
+    func beginTaskASCIIGuard() async {
+        let switchedFromID: String? = await MainActor.run {
+            guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return nil }
+            let isASCII: Bool = {
+                guard let raw = TISGetInputSourceProperty(current, kTISPropertyInputSourceIsASCIICapable) else { return true }
+                return CFBooleanGetValue(unsafeBitCast(raw, to: CFBoolean.self))
+            }()
+            guard !isASCII,
+                let idPtr = TISGetInputSourceProperty(current, kTISPropertyInputSourceID),
+                let ascii = TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue()
+            else {
+                return nil
+            }
+            let prevID = unsafeBitCast(idPtr, to: CFString.self) as String
+            TISSelectInputSource(ascii)
+            return prevID
+        }
+        guard let prevID = switchedFromID else { return }
+        if savedTaskInputSourceID == nil {
+            savedTaskInputSourceID = prevID
+        }
+        // Poll briefly for macOS TextInputMenuAgent / third-party IME teardown to commit the ASCII layout.
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(10))
+            let confirmedASCII: Bool = await MainActor.run {
+                guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+                    let raw = TISGetInputSourceProperty(current, kTISPropertyInputSourceIsASCIICapable)
+                else { return true }
+                return CFBooleanGetValue(unsafeBitCast(raw, to: CFBoolean.self))
+            }
+            if confirmedASCII { break }
+        }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+
+    func endTaskASCIIGuard() async {
+        guard let prevID = savedTaskInputSourceID else { return }
+        savedTaskInputSourceID = nil
+        await MainActor.run {
+            let props = [kTISPropertyInputSourceID: prevID] as CFDictionary
+            guard let list = TISCreateInputSourceList(props, false)?.takeRetainedValue() as? [TISInputSource],
+                let target = list.first
+            else { return }
+            TISSelectInputSource(target)
+        }
+    }
+
+    private func typeASCIIKeystrokesDirectly(
+        _ text: String,
+        ticket: ActionGate.Ticket,
+        gate: ActionGate
+    ) async throws {
+        guard await gate.awaitReady(ticket) else { throw CancellationError() }
+        await beginTaskASCIIGuard()
+        let src = makeTaggedEventSource()
+        var shiftHeld = false
+        func setShift(_ held: Bool) {
+            guard held != shiftHeld else { return }
+            if let ev = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(kVK_Shift), keyDown: held) {
+                ev.flags = held ? .maskShift : []
+                stampAndPost(ev)
+                usleep(3_000)
+            }
+            shiftHeld = held
+        }
+        defer {
+            if shiftHeld { setShift(false) }
+        }
+        for ch in text {
+            guard gate.isValid(ticket), !Task.isCancelled else { throw CancellationError() }
+            guard let (keyCode, flags) = Self.asciiKeyStroke(for: ch) else { continue }
+            // Bracket shifted ASCII keystrokes with genuine hardware `kVK_Shift` events so custom event loops
+            // (Blender GHOST, SDL, GLFW, Qt, games) that track `NSEventTypeFlagsChanged` receive `#`, `_`, `A-Z` cleanly!
+            setShift(flags.contains(.maskShift))
+            guard let down = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true),
+                let up = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false)
+            else {
+                throw SlimSkydiveError("无法创建硬件按键输入事件。")
+            }
+            down.flags = flags
+            up.flags = flags
+            stampAndPost(down)
+            usleep(6_000)
+            stampAndPost(up)
+            usleep(6_000)
+        }
+        setShift(false)
+        try await Task.sleep(for: .milliseconds(25))
+    }
+
+    private static func asciiKeyStroke(for ch: Character) -> (CGKeyCode, CGEventFlags)? {
+        if let ascii = ch.asciiValue, ascii >= 0x61 && ascii <= 0x7A {
+            return virtualKeyCode(for: String(ch)).map { ($0, []) }
+        }
+        if let ascii = ch.asciiValue, ascii >= 0x41 && ascii <= 0x5A {
+            return virtualKeyCode(for: String(ch).lowercased()).map { ($0, .maskShift) }
+        }
+        if let ascii = ch.asciiValue, ascii >= 0x30 && ascii <= 0x39 {
+            return virtualKeyCode(for: String(ch)).map { ($0, []) }
+        }
+        switch ch {
+        case " ": return (CGKeyCode(kVK_Space), [])
+        case "-": return (CGKeyCode(kVK_ANSI_Minus), [])
+        case "_": return (CGKeyCode(kVK_ANSI_Minus), .maskShift)
+        case "=": return (CGKeyCode(kVK_ANSI_Equal), [])
+        case "+": return (CGKeyCode(kVK_ANSI_Equal), .maskShift)
+        case ".": return (CGKeyCode(kVK_ANSI_Period), [])
+        case ">": return (CGKeyCode(kVK_ANSI_Period), .maskShift)
+        case ",": return (CGKeyCode(kVK_ANSI_Comma), [])
+        case "<": return (CGKeyCode(kVK_ANSI_Comma), .maskShift)
+        case "/": return (CGKeyCode(kVK_ANSI_Slash), [])
+        case "?": return (CGKeyCode(kVK_ANSI_Slash), .maskShift)
+        case ";": return (CGKeyCode(kVK_ANSI_Semicolon), [])
+        case ":": return (CGKeyCode(kVK_ANSI_Semicolon), .maskShift)
+        case "'": return (CGKeyCode(kVK_ANSI_Quote), [])
+        case "\"": return (CGKeyCode(kVK_ANSI_Quote), .maskShift)
+        case "[": return (CGKeyCode(kVK_ANSI_LeftBracket), [])
+        case "{": return (CGKeyCode(kVK_ANSI_LeftBracket), .maskShift)
+        case "]": return (CGKeyCode(kVK_ANSI_RightBracket), [])
+        case "}": return (CGKeyCode(kVK_ANSI_RightBracket), .maskShift)
+        case "\\": return (CGKeyCode(kVK_ANSI_Backslash), [])
+        case "|": return (CGKeyCode(kVK_ANSI_Backslash), .maskShift)
+        case "`": return (CGKeyCode(kVK_ANSI_Grave), [])
+        case "~": return (CGKeyCode(kVK_ANSI_Grave), .maskShift)
+        case "!": return (CGKeyCode(kVK_ANSI_1), .maskShift)
+        case "@": return (CGKeyCode(kVK_ANSI_2), .maskShift)
+        case "#": return (CGKeyCode(kVK_ANSI_3), .maskShift)
+        case "$": return (CGKeyCode(kVK_ANSI_4), .maskShift)
+        case "%": return (CGKeyCode(kVK_ANSI_5), .maskShift)
+        case "^": return (CGKeyCode(kVK_ANSI_6), .maskShift)
+        case "&": return (CGKeyCode(kVK_ANSI_7), .maskShift)
+        case "*": return (CGKeyCode(kVK_ANSI_8), .maskShift)
+        case "(": return (CGKeyCode(kVK_ANSI_9), .maskShift)
+        case ")": return (CGKeyCode(kVK_ANSI_0), .maskShift)
+        default: return nil
+        }
+    }
+
     /// Tier-2 Direct Hardware UTF-16 Unicode Character Stream (`keyboardSetUnicodeString`):
     /// - Never touches `NSPasteboard.general` (zero clipboard pollution, zero restore races!).
     /// - Commits Unicode text directly through macOS `NSTextInputClient` / Chromium / Electron without entering Pinyin IME pre-edit!
@@ -1061,6 +1317,15 @@ actor DesktopActuator {
         try await Task.sleep(for: .milliseconds(75))
     }
 
+    private static func modifierKeyCode(for modifier: KeyModifier) -> (CGKeyCode, CGEventFlags) {
+        switch modifier {
+        case .command: return (CGKeyCode(kVK_Command), .maskCommand)
+        case .shift: return (CGKeyCode(kVK_Shift), .maskShift)
+        case .option: return (CGKeyCode(kVK_Option), .maskAlternate)
+        case .control: return (CGKeyCode(kVK_Control), .maskControl)
+        }
+    }
+
     private func postKey(key: String, modifiers: [KeyModifier]) throws {
         guard let keyCode = Self.virtualKeyCode(for: key) else {
             throw SlimSkydiveError("不支持的按键名称：\(key)")
@@ -1072,13 +1337,44 @@ actor DesktopActuator {
         else {
             throw SlimSkydiveError("无法创建快捷键事件。")
         }
+
+        // Bracket modified chords with genuine hardware modifier keyDown/keyUp events so apps that track
+        // modifier state via `NSEventTypeFlagsChanged` (Blender GHOST, SDL, GLFW, CAD, games) honor `⌘A`, `⇧Z`, `⇧A`, etc.
+        var activeFlags: CGEventFlags = []
+        var pressedModCodes: [(CGKeyCode, CGEventFlags)] = []
+        if !modifiers.isEmpty {
+            for mod in modifiers {
+                let pair = Self.modifierKeyCode(for: mod)
+                if pressedModCodes.contains(where: { $0.0 == pair.0 }) { continue }
+                activeFlags.insert(pair.1)
+                if let modDown = CGEvent(keyboardEventSource: src, virtualKey: pair.0, keyDown: true) {
+                    modDown.flags = activeFlags
+                    stampAndPost(modDown)
+                    usleep(4_000)
+                }
+                pressedModCodes.append(pair)
+            }
+        }
+
         down.flags = flags
         up.flags = flags
         stampAndPost(down)
         // Hold plain keys (arrows/space/WASD/Esc) for 36ms (> 2 ticks of a 60fps `requestAnimationFrame` canvas game loop);
-        // modified OS shortcuts (`⌘T`, `⌘C`, `⌘S`) trigger synchronously on keyDown (`6ms`).
-        usleep(modifiers.isEmpty ? 36_000 : 6_000)
+        // modified OS shortcuts (`⌘T`, `⌘C`, `⌘S`, `⌘A`, `⇧Z`) hold briefly (`12ms`) so Cocoa/GHOST registers cleanly.
+        usleep(modifiers.isEmpty ? 36_000 : 12_000)
         stampAndPost(up)
+
+        if !pressedModCodes.isEmpty {
+            usleep(4_000)
+            for pair in pressedModCodes.reversed() {
+                activeFlags.remove(pair.1)
+                if let modUp = CGEvent(keyboardEventSource: src, virtualKey: pair.0, keyDown: false) {
+                    modUp.flags = activeFlags
+                    stampAndPost(modUp)
+                    usleep(3_000)
+                }
+            }
+        }
     }
 
     private static func cgFlags(from modifiers: [KeyModifier]) -> CGEventFlags {
@@ -1159,6 +1455,13 @@ actor DesktopActuator {
         case "f3": return CGKeyCode(kVK_F3)
         case "f4": return CGKeyCode(kVK_F4)
         case "f5": return CGKeyCode(kVK_F5)
+        case "f6": return CGKeyCode(kVK_F6)
+        case "f7": return CGKeyCode(kVK_F7)
+        case "f8": return CGKeyCode(kVK_F8)
+        case "f9": return CGKeyCode(kVK_F9)
+        case "f10": return CGKeyCode(kVK_F10)
+        case "f11": return CGKeyCode(kVK_F11)
+        case "f12": return CGKeyCode(kVK_F12)
         default: return nil
         }
     }

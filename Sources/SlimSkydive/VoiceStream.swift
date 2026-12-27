@@ -126,6 +126,162 @@ enum VoiceStream {
         )
     }
 
+    /// Opt-in replay entry point (`--replay-audio <path>`) for reproducible desktop screen recordings.
+    /// Feeds mono 16kHz Float32 PCM chunks at real-time cadence into the exact production `processStream`.
+    static func runAudioFile(
+        path: String,
+        delayBeforeSpeechSeconds: Double = 2.0,
+        tailSilenceSeconds: Double = 180.0,
+        english: Bool,
+        fullDuplex: Bool = false,
+        gate: ActionGate,
+        sceneVocabulary: Latest<[String]> = Latest([]),
+        onSpeechStart: (@Sendable () -> Void)? = nil,
+        emit: @escaping VoiceEventSink
+    ) async throws {
+        let sr = 16_000.0
+        let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sr, channels: 1, interleaved: false)!
+
+        func sliceChunks(_ buffer: AVAudioPCMBuffer) throws -> [PCMChunk] {
+            let total = Int(buffer.frameLength)
+            guard let src = buffer.floatChannelData?[0] else { throw SlimSkydiveError("需要浮点 PCM。") }
+            var out: [PCMChunk] = []
+            var offset = 0
+            while offset < total {
+                let count = min(1024, total - offset)
+                guard let cb = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: AVAudioFrameCount(count)) else {
+                    throw SlimSkydiveError("切片失败。")
+                }
+                cb.frameLength = AVAudioFrameCount(count)
+                memcpy(cb.floatChannelData![0], src.advanced(by: offset), count * MemoryLayout<Float>.size)
+                out.append(try PCMChunk(cb))
+                offset += count
+            }
+            return out
+        }
+
+        func loadSpeechChunks(from filePath: String) throws -> [PCMChunk] {
+            let fileURL = URL(fileURLWithPath: filePath)
+            let file = try AVAudioFile(forReading: fileURL)
+            let inFormat = file.processingFormat
+            let inFrames = AVAudioFrameCount(file.length)
+            guard let inBuf = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: inFrames) else {
+                throw SlimSkydiveError("无法分配回放音频缓冲。")
+            }
+            try file.read(into: inBuf)
+            let speechBuf: AVAudioPCMBuffer
+            if inFormat.sampleRate == sr && inFormat.channelCount == 1 && inFormat.commonFormat == .pcmFormatFloat32 {
+                speechBuf = inBuf
+            } else {
+                guard let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
+                    throw SlimSkydiveError("无法创建音频格式转换器。")
+                }
+                let cap = AVAudioFrameCount((Double(inBuf.frameLength) * sr / inFormat.sampleRate).rounded(.up) + 256)
+                guard let outBuf = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: cap) else {
+                    throw SlimSkydiveError("无法分配转换后音频缓冲。")
+                }
+                var fed = false
+                var convErr: NSError?
+                converter.convert(to: outBuf, error: &convErr) { _, status in
+                    if fed { status.pointee = .endOfStream; return nil }
+                    fed = true; status.pointee = .haveData; return inBuf
+                }
+                if let convErr { throw convErr }
+                speechBuf = outBuf
+            }
+            return try sliceChunks(speechBuf)
+        }
+
+        func makeSilenceChunk() throws -> PCMChunk {
+            let cb = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: 1024)!
+            cb.frameLength = 1024
+            memset(cb.floatChannelData![0], 0, 1024 * MemoryLayout<Float>.size)
+            return try PCMChunk(cb)
+        }
+
+        let silenceChunk = try makeSilenceChunk()
+        let leadCount = max(1, Int((delayBeforeSpeechSeconds * sr / 1024.0).rounded()))
+        let speechChunks = try loadSpeechChunks(from: path)
+        let tailCount = max(1, Int((max(tailSilenceSeconds, 900.0) * sr / 1024.0).rounded()))
+        let nextQueueTrigger = "/tmp/slimskydive_replay_next.txt"
+        let onsetLogFile = "/tmp/slimskydive_replay_onsets.tsv"
+        try? FileManager.default.removeItem(atPath: nextQueueTrigger)
+        try? FileManager.default.removeItem(atPath: onsetLogFile)
+
+        let (pcmStream, continuation) = PCMStream.makeStream(bufferingPolicy: .bufferingOldest(4096))
+        let readyGate = Latest<CheckedContinuation<Void, Never>>()
+        Stage.record(.engineStarted)
+        await emit(.engineStarted)
+
+        let feedTask = Task {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                readyGate.replace(c)
+            }
+            for _ in 0..<leadCount {
+                if Task.isCancelled { break }
+                continuation.yield(silenceChunk)
+                try? await Task.sleep(nanoseconds: 64_000_000)
+            }
+            if !Task.isCancelled {
+                let ts = String(format: "%.6f", Date().timeIntervalSince1970)
+                try? "\(path)\t\(ts)\n".write(toFile: onsetLogFile, atomically: true, encoding: .utf8)
+                onSpeechStart?()
+            }
+            for chunk in speechChunks {
+                if Task.isCancelled { break }
+                continuation.yield(chunk)
+                try? await Task.sleep(nanoseconds: 64_000_000)
+            }
+            var silenceTicks = 0
+            while silenceTicks < tailCount && !Task.isCancelled {
+                continuation.yield(silenceChunk)
+                try? await Task.sleep(nanoseconds: 64_000_000)
+                silenceTicks += 1
+                if silenceTicks % 5 == 0,
+                    let nextRaw = try? String(contentsOfFile: nextQueueTrigger, encoding: .utf8)
+                {
+                    let nextPath = nextRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    try? FileManager.default.removeItem(atPath: nextQueueTrigger)
+                    if !nextPath.isEmpty, let nextChunks = try? loadSpeechChunks(from: nextPath) {
+                        let ts = String(format: "%.6f", Date().timeIntervalSince1970)
+                        if let existing = try? String(contentsOfFile: onsetLogFile, encoding: .utf8) {
+                            try? (existing + "\(nextPath)\t\(ts)\n").write(toFile: onsetLogFile, atomically: true, encoding: .utf8)
+                        } else {
+                            try? "\(nextPath)\t\(ts)\n".write(toFile: onsetLogFile, atomically: true, encoding: .utf8)
+                        }
+                        for chunk in nextChunks {
+                            if Task.isCancelled { break }
+                            continuation.yield(chunk)
+                            try? await Task.sleep(nanoseconds: 64_000_000)
+                        }
+                        silenceTicks = 0
+                    }
+                }
+            }
+            continuation.finish()
+        }
+        defer {
+            feedTask.cancel()
+            continuation.finish()
+        }
+
+        try await processStream(
+            pcmStream,
+            english: english,
+            fullDuplex: fullDuplex,
+            gate: gate,
+            sceneVocabulary: sceneVocabulary,
+            emit: { event in
+                if case .ready = event {
+                    readyGate.take()?.resume()
+                } else if case .failed = event {
+                    readyGate.take()?.resume()
+                }
+                emit(event)
+            }
+        )
+    }
+
     /// Processes a continuous PCM stream with 340ms pre-roll, adaptive noise-floor endpointing,
     /// cross-modal live scene vocabulary conditioning, and Two-Stage Anti-Noise Barge-In.
     static func processStream(
@@ -156,6 +312,7 @@ enum VoiceStream {
         var activeDecoderFinalized = Latest<Bool>(false)
         var activeNeuralSpeechEnded = Latest<Bool>(false)
         var activeVolatileConverged = Latest<Bool>(false)
+        var activeBargeInEmitted = Latest<Bool>(false)
         var lastSpeculatedCanonicalKey = ""
         let hasRecognizedWords = Latest<Bool>(false)
         let lastFinalCompletedTime = Latest<ContinuousClock.Instant>()
@@ -222,7 +379,8 @@ enum VoiceStream {
                 rms: rms,
                 seconds: seconds,
                 stableFor: stableAge,
-                quietThreshold: adaptiveQuietThreshold
+                quietThreshold: adaptiveQuietThreshold,
+                neuralSpeechActive: (activeBargeInEmitted.load() == true && !isNeuralSpeechEnded)
             )
 
             // Read-Only Speculative Preflight detector (~180ms quiet behind Strict Commit Barrier, zero physical side effects):
@@ -285,6 +443,7 @@ enum VoiceStream {
                 activeVolatileConverged = volatileTracker
                 hasRecognizedWords.replace(false)
                 let bargeInEmitted = Latest<Bool>(false)
+                activeBargeInEmitted = bargeInEmitted
 
                 await emit(.speechFreezeStarted(id))
 
@@ -413,31 +572,11 @@ enum VoiceStream {
             reportResults: true
         )
 
-        if !fullDuplex,
-            SpeechTranscriber.isAvailable,
-            await SpeechTranscriber.installedLocales.contains(where: { $0.identifier == locale.identifier })
-        {
-            // Default Non-Full-Duplex Steady Mode:
-            // Pair ANE `SpeechDetector` neural VAD with full-accuracy `SpeechTranscriber` (`.volatileResults` + `.alternativeTranscriptions` + `.transcriptionConfidence`).
-            // IMPORTANT: Do NOT pass `.fastResults`—empirical macOS 26/27 benchmarks show `.fastResults` forces a reduced fast-beam decoder
-            // that degrades Mandarin/bilingual accuracy, suppresses sentence-ending punctuation, and drains slower at `finalize()`.
-            let transcriber = SpeechTranscriber(
-                locale: locale,
-                transcriptionOptions: [],
-                reportingOptions: [.volatileResults, .alternativeTranscriptions],
-                attributeOptions: [.transcriptionConfidence]
-            )
-            backend = .speech(transcriber)
-            if let vadFmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [detector, transcriber]) {
-                analyzer = SpeechAnalyzer(modules: [detector, transcriber], options: analyzerOptions)
-                targetFormat = vadFmt
-                mountedDetector = detector
-            } else {
-                analyzer = SpeechAnalyzer(modules: [transcriber], options: analyzerOptions)
-                targetFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
-            }
-        } else if await DictationTranscriber.installedLocales.contains(where: { $0.identifier == locale.identifier }) {
-            // Experimental Full-Duplex Mode (or fallback when only Dictation locale asset is installed, e.g. `en_US`):
+        if await DictationTranscriber.installedLocales.contains(where: { $0.identifier == locale.identifier }) {
+            // Prefer `DictationTranscriber` (`.shortForm`, `.farField`, `.punctuation`, N-best, confidence)
+            // in both modes: macOS 26/27 benchmarks show `SpeechTranscriber` batches the first ~12s silently
+            // and degrades bilingual Mandarin/English recall, whereas `DictationTranscriber` streams live
+            // from ~0.7s with full multi-clause capture. Enable `.frequentFinalization` only in full-duplex.
             var reporting: Set<DictationTranscriber.ReportingOption> = [.volatileResults, .alternativeTranscriptions]
             if fullDuplex {
                 reporting.insert(.frequentFinalization)

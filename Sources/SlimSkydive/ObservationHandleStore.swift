@@ -564,9 +564,12 @@ final class ObservationHandleStore: @unchecked Sendable {
             return app
         }
 
-        let fallbackPID = lock.withLock { lastExternalPID }
-        if let pid = fallbackPID, pid != ownPID, let app = NSRunningApplication(processIdentifier: pid) {
-            return app
+        // Primary Display shows only desktop/background (no substantive layer-0 window):
+        // NEVER report a stale `lastExternalPID` from another Space/minimized window as active!
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+            finder.processIdentifier != ownPID
+        {
+            return finder
         }
         return nil
     }
